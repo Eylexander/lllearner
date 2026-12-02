@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import 'audio.dart';
 import 'exercise.dart';
 import 'lesson.dart';
 import 'store.dart';

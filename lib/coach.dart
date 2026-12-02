@@ -2,26 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'chat.dart';
 import 'store.dart';
 
-// The Claude bridge: no API (the user wants their subscription, which third-party
-// apps can't use). `openClaude` (MainActivity.kt) opens the Claude app directly
-// with a prefilled prompt carrying the learner profile; Claude's replies come back
+// Two ways to reach Claude. With an API key (settings), `ChatPage` talks to the Messages
+// API in the app and imports the words of each reply itself. Without one, `openClaude`
+// (MainActivity.kt) opens the Claude app with a prefilled prompt, and replies come back
 // through the Android share menu ("sharedText") or by pasting, then `importDeck`.
+// A subscription token (`claude setup-token`) can't be used here: Anthropic only allows
+// those in Claude Code and its own apps.
 const claude = MethodChannel('lllearner/claude');
-
-/// Imports the vocabulary JSON from an AI assistant reply; returns a user-facing message.
-String importDeck(String text) {
-  try {
-    final list = Store.parseDeck(text, lang: store.course.id);
-    final n = store.addWords(list);
-    return list.isEmpty
-        ? 'Aucun mot valide trouvé'
-        : '$n mot(s) ajouté(s) au début du parcours${list.length > n ? ', ${list.length - n} déjà connu(s)' : ''}';
-  } catch (_) {
-    return 'Aucun bloc de mots (JSON) trouvé dans la réponse de l’assistant IA';
-  }
-}
 
 String get _deckFormat =>
     'Termine par un bloc de code JSON contenant un tableau des nouveaux mots, au format exact : '
@@ -39,16 +29,21 @@ String _profile() {
   final next = store.nextLesson;
   return '''Mon profil d'apprenant :
 - Francophone, j'apprends ${c.claude}. Réponds-moi en français.
-- Mots appris : ${seen.length}/${store.words.length}, dont ${seen.where((w) => w.mastered).length} maîtrisés. Série : ${store.streak} jour(s).
+${store.about.trim().isEmpty ? '' : '- À propos de moi (adapte tes exemples, thèmes et mots à ça) : ${store.about.trim()}\n'}- Mots appris : ${seen.length}/${store.words.length}, dont ${seen.where((w) => w.mastered).length} maîtrisés. Série : ${store.streak} jour(s).
 - Où j'en suis dans le cours : ${next == null ? 'tout vu' : '${next.unit.section}, ${next.unit.name}'}.
 - Derniers mots appris : ${seen.reversed.take(12).map((w) => w.hanzi).join('、')}.
 - Mots difficiles : ${hard.isEmpty ? "aucun pour l'instant" : hard.map(fmt).join(', ')}.
 - Erreurs récentes : ${recent.isEmpty ? 'aucune' : recent.map(fmt).join(', ')}.''';
 }
 
-/// Opens the assistant with [task] after the learner profile.
+/// Opens the assistant with [task] after the learner profile: in the app with an API key,
+/// else in the Claude app.
 Future<void> askAssistant(String task) async {
   final prompt = '${_profile()}\n\n$task';
+  if (store.apiKey.isNotEmpty) {
+    navigator.currentState?.push(MaterialPageRoute(builder: (_) => ChatPage(prompt)));
+    return;
+  }
   if (await claude.invokeMethod<bool>('openClaude', prompt).catchError((_) => false) ?? false) return;
   // Assistant app not installed (or refused the intent): generic share sheet.
   await Clipboard.setData(ClipboardData(text: prompt));
@@ -99,11 +94,31 @@ class _CoachTabState extends State<CoachTab> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
-            'Choisissez une activité : l’assistant IA s’ouvre avec un message prêt, qui contient votre profil (mots '
-            'difficiles, erreurs récentes). Pour récupérer de nouveaux mots, partagez ensuite la réponse de l’assistant '
-            'vers LLLearner.',
+            store.apiKey.isEmpty
+                ? 'Choisissez une activité : l’assistant IA s’ouvre avec un message prêt, qui contient votre profil (mots '
+                      'difficiles, erreurs récentes). Pour récupérer de nouveaux mots, partagez ensuite la réponse de '
+                      'l’assistant vers LLLearner. Avec une clé API Claude (réglages), tout se passe dans l’app.'
+                : 'Choisissez une activité : Claude répond ici, à partir de votre profil (ce que vous écrivez ci-dessous, '
+                      'mots difficiles, erreurs récentes). Les nouveaux mots qu’il propose deviennent vos prochaines leçons.',
             style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
           ),
+        ),
+        const SizedBox(height: 16),
+        TextFormField(
+          initialValue: store.about,
+          minLines: 2,
+          maxLines: 5,
+          decoration: const InputDecoration(
+            labelText: 'À propos de moi',
+            hintText: 'Pourquoi vous apprenez, vos centres d’intérêt, votre métier, un voyage prévu…',
+            border: OutlineInputBorder(),
+          ),
+          // Saved without notifying: a rebuild of the tab would reset the field.
+          onChanged: (v) => store.about = v,
+          onTapOutside: (_) {
+            FocusScope.of(context).unfocus();
+            store.set(() {});
+          },
         ),
         const SizedBox(height: 16),
         _Action(
@@ -209,7 +224,7 @@ class _CoachTabState extends State<CoachTab> {
                     );
                   },
                   icon: const Icon(Icons.send),
-                  label: const Text('Envoyer à l’assistant IA'),
+                  label: Text(store.apiKey.isEmpty ? 'Envoyer à l’assistant IA' : 'Envoyer à Claude'),
                 ),
               ],
             ),
@@ -289,7 +304,7 @@ class _Action extends StatelessWidget {
           ),
           title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: Text(subtitle),
-          trailing: const Icon(Icons.open_in_new),
+          trailing: Icon(store.apiKey.isEmpty ? Icons.open_in_new : Icons.chevron_right),
         ),
       ),
     );

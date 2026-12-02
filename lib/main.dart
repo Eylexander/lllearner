@@ -1,6 +1,7 @@
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 
+import 'audio.dart';
 import 'coach.dart';
 import 'home.dart';
 import 'lexicon.dart';
@@ -39,6 +40,7 @@ class App extends StatelessWidget {
           return MaterialApp(
             title: 'LLLearner',
             scaffoldMessengerKey: messenger,
+            navigatorKey: navigator,
             navigatorObservers: [_stopSpeech],
             debugShowCheckedModeBanner: false,
             themeMode: store.themeMode,

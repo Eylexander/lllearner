@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Claude's API, only when the learner sets an API key (lib/coach.dart) -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <!-- The daily reminder (Reminder.kt) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>

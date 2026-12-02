@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'audio.dart';
 import 'course.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -99,14 +100,26 @@ class SettingsPage extends StatelessWidget {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _showVoices(context),
             ),
+            header('Assistant IA'),
+            ListTile(
+              leading: const Icon(Icons.key),
+              title: const Text('Clé API Claude'),
+              subtitle: Text(
+                store.apiKey.isEmpty
+                    ? 'Aucune : les activités s’ouvrent dans l’app Claude'
+                    : '…${store.apiKey.substring(store.apiKey.length - 4)} · Claude répond dans LLLearner',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _editKey(context),
+            ),
             header('Rappel'),
             SwitchListTile(
               secondary: const Icon(Icons.notifications_outlined),
               title: const Text('Rappel quotidien'),
               subtitle: Text(
                 store.reminder
-                    ? 'Chaque jour à ${_time(store.reminderAt)}, sauf si vous avez déjà pratiqué et qu’aucune '
-                          'révision n’attend'
+                    ? 'Chaque jour à ${_time(store.reminderAt)}, puis jusqu’à 3 relances toutes les 1 h 30 tant que '
+                          'vous n’avez pas pratiqué'
                     : 'Une notification pour ne pas oublier vos révisions',
               ),
               value: store.reminder,
@@ -358,4 +371,57 @@ class _VoiceTile extends StatelessWidget {
       );
     },
   );
+}
+
+/// A key from console.anthropic.com (billed per use). Subscription tokens from `claude setup-token`
+/// are refused: Anthropic allows them only in Claude Code and its own apps.
+Future<void> _editKey(BuildContext context) async {
+  final field = TextEditingController(text: store.apiKey);
+  String? error;
+  final key = await showDialog<String>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        title: const Text('Clé API Claude'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Créez une clé sur console.anthropic.com (facturée à l’usage, quelques centimes par leçon). '
+              'Elle reste sur ce téléphone. Laissez vide pour utiliser l’app Claude.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: field,
+              obscureText: true,
+              autocorrect: false,
+              decoration: InputDecoration(hintText: 'sk-ant-api…', errorText: error, errorMaxLines: 4),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annuler')),
+          FilledButton(
+            onPressed: () {
+              final k = field.text.trim();
+              if (k.startsWith('sk-ant-oat')) {
+                setState(
+                  () => error =
+                      'C’est un jeton d’abonnement (claude setup-token) : Anthropic ne permet de l’utiliser que dans '
+                      'Claude Code. Il faut une clé API de la console.',
+                );
+              } else if (k.isNotEmpty && !k.startsWith('sk-ant-')) {
+                setState(() => error = 'Ce n’est pas une clé Claude (elle commence par sk-ant-api).');
+              } else {
+                Navigator.pop(context, k);
+              }
+            },
+            child: const Text('Enregistrer'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (key != null) store.set(() => store.apiKey = key);
 }

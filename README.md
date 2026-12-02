@@ -1,23 +1,25 @@
 # LLLearner
 
 A personal Android app, written in Flutter, to learn languages from French. It is built around courses, like the
-big language apps; the first (and for now only) course is **Taiwan Mandarin** (華語: traditional characters, pinyin and
-zhuyin, Taiwan vocabulary and pronunciation).
+big language apps. There are two courses: **Taiwan Mandarin** (華語: traditional characters, pinyin and zhuyin, Taiwan
+vocabulary and pronunciation) and **Korean** (한국어: hangul, Revised Romanization, standard Seoul Korean).
 
-- **Lessons**: the course is a path of short lessons (six words). Each new word is introduced with its characters,
-  tone-colored pinyin or zhuyin, audio (normal and slow), and an example sentence, then practised right away
-  (meaning, recall, listening, tones). Missed questions come back before the end of the lesson.
+- **Lessons**: each course is a path of short lessons (six words). Each new word is introduced with its writing,
+  pronunciation (tone-colored pinyin or zhuyin for Mandarin), audio (normal and slow), and an example sentence, then
+  practised right away (meaning, recall, listening, and tones for Mandarin). Missed questions come back before the end of the lesson.
 - **Spaced repetition**: learned words come back in reviews just before you would forget them.
 - **Practice** that only asks about words you have already learned: mixed quiz, listening, tones, weak points.
-- **A dictionary** of about 6,900 words (hand-picked essentials, then the TOCFL levels) with 7,000 example sentences.
+- **A dictionary** per course: about 6,900 Mandarin words (hand-picked essentials, then the TOCFL levels) and 9,700
+  Korean words (essentials, then krdict's learner levels), with 10,700 example sentences.
 - **Material You**: follows the wallpaper colors on Android 12+ (or a chosen accent), light and dark mode, themed
   launcher icon.
-- **Claude as a tutor**: the app opens the Claude app with a prompt built from your progress (tailored lessons,
-  role-plays, corrections, short stories). Sharing Claude's reply back to LLLearner imports the new words as your next
-  lessons. It uses your Claude subscription; there's no API key.
+- **Claude as a tutor**: tailored lessons, role-plays, corrections and short stories, from a prompt built from your
+  progress. Without an API key, the app opens the Claude app (your subscription) and sharing Claude's reply back to
+  LLLearner imports the new words as your next lessons. With an API key (settings), the chat happens in the app and
+  the words are imported directly.
 
-Requires Android 8.0 or newer and works offline. Audio uses the phone's text-to-speech; install the "Chinese
-(Taiwan)" voice if the app says it's missing.
+Requires Android 8.0 or newer and works offline (only Claude needs the network). Audio uses the phone's
+text-to-speech; install the "Chinese (Taiwan)" or "Korean" voice if the app says it's missing.
 
 ## Build
 
@@ -48,6 +50,7 @@ key (SHA-256 `db171ead…`, shared with Audio Cutter), or phones refuse the upda
 
 - Mandarin word list: TOCFL. French glosses: CFDICT (CC BY-SA 3.0, chine-informations.com).
 - Example sentences: Tatoeba (CC BY 2.0 FR, tatoeba.org), converted to Taiwan characters with OpenCC.
+- Korean word list and French glosses: krdict, 한국어기초사전 (NIKL, CC BY-SA 2.0 KR).
 - Character composition: Make Me a Hanzi `dictionary.txt` (LGPL 3, github.com/skishore/makemeahanzi).
 
 Developer notes are in [CLAUDE.md](CLAUDE.md).

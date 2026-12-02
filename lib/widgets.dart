@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'audio.dart';
 import 'characters.dart';
 import 'course.dart';
 import 'details.dart';
