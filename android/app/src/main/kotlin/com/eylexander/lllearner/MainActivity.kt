@@ -80,6 +80,8 @@ class MainActivity : FlutterActivity() {
                 .setType("text/plain")
                 .putExtra(Intent.EXTRA_TEXT, text)
                 .setPackage("com.anthropic.claude")
+                // Split screen next to the lessons (Android 12L+); a plain launch where unsupported.
+                .addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK)
         )
         true
     } catch (e: ActivityNotFoundException) {

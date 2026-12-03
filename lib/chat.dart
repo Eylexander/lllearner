@@ -106,7 +106,7 @@ class _ChatPageState extends State<ChatPage> {
   /// Imports the reply's word list, if it has one.
   String? _import(String text) {
     try {
-      if (Store.parseDeck(text, lang: store.course.id).isEmpty) return null;
+      if (Store.parseDeck(text, lang: store.course.id).isEmpty && Store.parsePatterns(text).isEmpty) return null;
     } catch (_) {
       return null;
     }

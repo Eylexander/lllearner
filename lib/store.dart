@@ -147,6 +147,7 @@ class Store extends ChangeNotifier {
   List<Word> words = []; // current course, in study order (imports first)
   List<Unit> units = [];
   List<String> mistakes = []; // keys, most recent first
+  Map<String, List<String>> _patterns = {}; // per course: recurring errors noted by Claude, most recent first
   int _streak = 0, _newToday = 0;
   String _lastDay = '';
   List<String> days = []; // days with activity, most recent last (for the streak calendar)
@@ -210,6 +211,7 @@ class Store extends ChangeNotifier {
     course = courseById(j['course'] ?? active.firstWhere((l) => courses.any((c) => c.id == l), orElse: () => ''));
     this.onboarded = j['onboarded'] ?? onboarded;
     mistakes = List<String>.from(j['mistakes'] ?? []);
+    _patterns = {for (final MapEntry(:key, :value) in (j['patterns'] as Map? ?? {}).entries) key: List.from(value)};
     _streak = j['streak'] ?? 0;
     _lastDay = j['lastDay'] ?? '';
     _newToday = j['newToday'] ?? 0;
@@ -616,11 +618,29 @@ class Store extends ChangeNotifier {
     if (mistakes.length > 30) mistakes.removeLast();
   }
 
+  /// The current course's recurring errors, as Claude described them.
+  List<String> get patterns => _patterns[course.id] ?? const [];
+
+  void addPatterns(Iterable<String> list) {
+    final l = _patterns.putIfAbsent(course.id, () => []);
+    for (final p in list) {
+      l
+        ..remove(p)
+        ..insert(0, p);
+    }
+    if (l.length > 12) l.removeRange(12, l.length);
+    _saveMeta();
+    notifyListeners();
+  }
+
+  void dropPattern(String p) => set(() => _patterns[course.id]?.remove(p));
+
   void _saveMeta() => _db.execute("INSERT OR REPLACE INTO meta VALUES ('state', ?)", [
     jsonEncode({
       'course': course.id,
       'onboarded': onboarded,
       'mistakes': mistakes,
+      'patterns': _patterns,
       'streak': _streak,
       'lastDay': _lastDay,
       'newToday': _newToday,
@@ -645,11 +665,9 @@ class Store extends ChangeNotifier {
   /// around it are ignored). Entries without hanzi or fr are skipped, and so are entries
   /// in a language that isn't a course; lang defaults to [lang].
   static List<Word> parseDeck(String text, {required String lang}) {
-    final s = text.indexOf('['), e = text.lastIndexOf(']');
-    if (s < 0 || e < s) throw const FormatException('aucun tableau JSON trouvé');
     String str(Object? v) => v is String ? v : '';
     return [
-      for (final m in (jsonDecode(text.substring(s, e + 1)) as List).whereType<Map>())
+      for (final m in _jsonArray(text))
         if (m['hanzi'] is String && m['fr'] is String && (m['lang'] == null || courses.any((c) => c.id == m['lang'])))
           Word(
             m['lang'] ?? lang,
@@ -661,16 +679,32 @@ class Store extends ChangeNotifier {
           ),
     ];
   }
+
+  /// The `{"erreur": "…"}` entries of the same array: recurring errors Claude noticed.
+  static List<String> parsePatterns(String text) => [
+    for (final m in _jsonArray(text))
+      if (m['erreur'] case final String e when e.trim().isNotEmpty) e.trim(),
+  ];
+
+  static Iterable<Map> _jsonArray(String text) {
+    final s = text.indexOf('['), e = text.lastIndexOf(']');
+    if (s < 0 || e < s) throw const FormatException('aucun tableau JSON trouvé');
+    return (jsonDecode(text.substring(s, e + 1)) as List).whereType<Map>();
+  }
 }
 
 /// Imports the vocabulary JSON from an AI assistant reply; returns a user-facing message.
 String importDeck(String text) {
   try {
-    final list = Store.parseDeck(text, lang: store.course.id);
+    final list = Store.parseDeck(text, lang: store.course.id), errors = Store.parsePatterns(text);
     final n = store.addWords(list);
-    return list.isEmpty
-        ? 'Aucun mot valide trouvé'
-        : '$n mot(s) ajouté(s) au début du parcours${list.length > n ? ', ${list.length - n} déjà connu(s)' : ''}';
+    if (errors.isNotEmpty) store.addPatterns(errors);
+    final msg = [
+      if (list.isNotEmpty)
+        '$n mot(s) ajouté(s) au début du parcours${list.length > n ? ', ${list.length - n} déjà connu(s)' : ''}',
+      if (errors.isNotEmpty) '${errors.length} erreur(s) à travailler notée(s)',
+    ].join(' · ');
+    return msg.isEmpty ? 'Aucun mot valide trouvé' : msg;
   } catch (_) {
     return 'Aucun bloc de mots (JSON) trouvé dans la réponse de l’assistant IA';
   }

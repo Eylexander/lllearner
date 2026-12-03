@@ -232,6 +232,12 @@ void main() {
     expect(() => Store.parseDeck('pas de json', lang: 'man'), throwsFormatException);
   });
 
+  test('parsePatterns keeps the error entries of the same array', () {
+    const reply = '```json\n[{"hanzi":"市場","fr":"marché"},{"erreur":"了 après le complément"},{"erreur":" "}]\n```';
+    expect(Store.parsePatterns(reply), ['了 après le complément']);
+    expect(Store.parseDeck(reply, lang: 'man').map((w) => w.hanzi), ['市場']);
+  });
+
   test('segment splits a sentence into the longest deck words', () async {
     final s = await fresh();
     String split(String t) => [for (final (p, w) in s.segment(t)) w == null ? '($p)' : p].join(' ');

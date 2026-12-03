@@ -20,6 +20,14 @@ String get _deckFormat =>
     'tag = thème court en français), '
     "pour que je puisse l'importer dans mon application.";
 
+// The tutoring rules of m98/fluent: one exercise at a time, no leaked answers, graded
+// feedback, and recurring errors sent back as `{"erreur"}` entries (parsePatterns), which
+// the profile then hands to every later session.
+const _rules = '''Règles de la séance :
+- Exercices un par un : pose une seule question, puis arrête-toi et attends ma réponse. Ne donne jamais la réponse ni un indice qui la trahit dans la question.
+- À chacune de mes réponses : une note sur 10, les erreurs (grave, moyenne ou mineure) expliquées en une phrase, puis la version correcte, que je recopierai.
+- Quand tu repères une erreur récurrente ou révélatrice (ton, ordre des mots, particule, mot mal choisi…), termine ta réponse par un bloc de code JSON [{"erreur": "description courte et précise, en français, avec un exemple"}] (dans le même tableau que les nouveaux mots s'il y en a), pour que mon application la garde en mémoire. Ne renvoie pas une erreur déjà listée dans mon profil.''';
+
 String _profile() {
   final c = store.course;
   final seen = store.learned.toList();
@@ -33,13 +41,14 @@ ${store.about.trim().isEmpty ? '' : '- À propos de moi (adapte tes exemples, th
 - Où j'en suis dans le cours : ${next == null ? 'tout vu' : '${next.unit.section}, ${next.unit.name}'}.
 - Derniers mots appris : ${seen.reversed.take(12).map((w) => w.hanzi).join('、')}.
 - Mots difficiles : ${hard.isEmpty ? "aucun pour l'instant" : hard.map(fmt).join(', ')}.
-- Erreurs récentes : ${recent.isEmpty ? 'aucune' : recent.map(fmt).join(', ')}.''';
+- Erreurs récentes : ${recent.isEmpty ? 'aucune' : recent.map(fmt).join(', ')}.
+- Erreurs récurrentes notées lors de nos séances : ${store.patterns.isEmpty ? 'aucune pour l’instant' : store.patterns.join(' ; ')}.''';
 }
 
 /// Opens the assistant with [task] after the learner profile: in the app with an API key,
 /// else in the Claude app.
 Future<void> askAssistant(String task) async {
-  final prompt = '${_profile()}\n\n$task';
+  final prompt = '${_profile()}\n\n$_rules\n\n$task';
   if (store.apiKey.isNotEmpty) {
     navigator.currentState?.push(MaterialPageRoute(builder: (_) => ChatPage(prompt)));
     return;
@@ -121,6 +130,32 @@ class _CoachTabState extends State<CoachTab> {
           },
         ),
         const SizedBox(height: 16),
+        if (store.patterns.isNotEmpty) ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Erreurs à travailler', style: tt.titleMedium),
+                  Text('Notées par l’assistant IA pendant vos séances', style: tt.bodySmall),
+                  for (final p in store.patterns)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: Text(p, style: script(14)),
+                      trailing: IconButton(
+                        tooltip: 'Corrigée',
+                        icon: const Icon(Icons.check),
+                        onPressed: () => store.dropPattern(p),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         _Action(
           icon: Icons.auto_stories,
           title: 'Leçon sur mesure',
@@ -128,7 +163,7 @@ class _CoachTabState extends State<CoachTab> {
           onTap: () => askAssistant(
             'Crée-moi une leçon de 15 minutes adaptée à ce profil : réutilise mes mots difficiles dans des phrases, '
             'introduis 8 nouveaux mots utiles au quotidien, puis un court dialogue avec ${c.romanization} et '
-            'traduction. Ajoute 3 petits exercices (j’y répondrai ensuite). $_deckFormat',
+            'traduction, et enfin 3 petits exercices. $_deckFormat',
           ),
         ),
         _Action(
@@ -139,7 +174,20 @@ class _CoachTabState extends State<CoachTab> {
             'Explique-moi mes erreurs récentes et mes mots difficiles : pour chacun, un moyen mnémotechnique'
             '${c.hasCharacters ? ' (décomposition des caractères)' : ''}, le piège de prononciation'
             '${c.hasTones ? ' ou de ton' : ''}, et 2 phrases d’exemple. '
-            'Termine par un mini-quiz de 5 questions et attends mes réponses.',
+            'Termine par un mini-quiz de 5 questions.',
+          ),
+        ),
+        _Action(
+          icon: Icons.fitness_center,
+          title: 'Entraînement ciblé',
+          subtitle: 'Exercices un par un sur vos erreurs récurrentes, notés sur 10',
+          onTap: () => askAssistant(
+            'Fais-moi une séance d’entraînement de 15 minutes sur mes erreurs récurrentes (à défaut, sur mes mots '
+            'difficiles) : un échauffement facile, deux séries d’exercices ciblés sur les erreurs les plus fréquentes '
+            '(traduction du français, phrase à corriger, phrase à compléter, ${c.hasTones ? 'tons, ' : ''}en variant), '
+            'puis une tâche d’intégration : écrire 2 ou 3 phrases sur ma vie qui les mobilisent. Adapte la difficulté : '
+            'plus dur si je réussis, plus simple après deux échecs. À la fin, fais le bilan : quelles erreurs je '
+            'maîtrise maintenant, lesquelles restent à travailler.',
           ),
         ),
         _Action(
