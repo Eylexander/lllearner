@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lllearner/exercise.dart';
+import 'package:lllearner/home.dart';
 import 'package:lllearner/main.dart';
+import 'package:lllearner/progress.dart';
+import 'package:lllearner/quiz.dart';
 import 'package:lllearner/review.dart';
 import 'package:lllearner/store.dart';
 import 'package:lllearner/theme.dart';
@@ -84,6 +87,98 @@ void main() {
       await tester.tap(find.text('Afficher la réponse'));
       await tester.pumpAndSettle();
       expect(find.text('Encore'), findsOneWidget);
+    }
+  });
+
+  testWidgets('a typed word, and a sentence put back in order', (tester) async {
+    phone(tester);
+    final w = store.byKey('man:你好')!, rng = Random(1);
+    final pool = store.words.take(80).toList();
+    bool? right;
+    Future<void> show(Exercise e, {double scale = 1}) => tester.pumpWidget(
+      app(
+        Scaffold(
+          body: ExerciseView(key: ObjectKey(e), exercise: e, onAnswer: (ok) => right = ok, onDone: (_) {}),
+        ),
+        textScale: scale,
+      ),
+    );
+    for (final (text, ok) in [('ni hao', true), ('你好', true), ('zaijian', false)]) {
+      await show(makeExercise(w, Kind.write, pool, rng)!, scale: 2);
+      await tester.enterText(find.byType(TextField), text);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect((text, right), (text, ok));
+      expect(find.text(ok ? 'Bien joué !' : 'Pas tout à fait'), findsOneWidget);
+    }
+
+    final e = store.words.take(80).map((w) => makeExercise(w, Kind.build, pool, rng)).nonNulls.first;
+    await show(e);
+    for (final t in tiles(e.sentence!.hanzi)) {
+      await tester.ensureVisible(find.widgetWithText(ActionChip, t).last);
+      await tester.tap(find.widgetWithText(ActionChip, t).last);
+      await tester.pumpAndSettle();
+    }
+    await tester.ensureVisible(find.text('Vérifier'));
+    await tester.tap(find.text('Vérifier'));
+    await tester.pumpAndSettle();
+    expect(right, isTrue);
+    expect(find.textContaining(e.sentence!.fr), findsOneWidget);
+  });
+
+  testWidgets('a guided session: to its end, misses asked again, due words reviewed', (tester) async {
+    phone(tester);
+    final due = store.learned.first;
+    store.grade(due, Grade.again);
+    due.due = DateTime.now().subtract(const Duration(minutes: 1));
+    final reps = due.reps;
+    await tester.pumpWidget(app(const Scaffold()));
+    QuizSession.open(navigator.currentContext!, Mode.guided);
+    await tester.pumpAndSettle();
+    var asked = 0;
+    while (find.byType(ExerciseView).evaluate().isNotEmpty) {
+      expect(++asked, lessThan(30));
+      final view = tester.widget<ExerciseView>(find.byType(ExerciseView));
+      final ex = view.exercise;
+      if (ex.word == due) expect(ex.kind, isIn([Kind.recall, Kind.cloze, Kind.write]));
+      if (asked == 1 || ex.options.isEmpty || ex.kind == Kind.build) {
+        await tester.scrollUntilVisible(find.text('Je ne sais pas'), 200, scrollable: find.byType(Scrollable).first);
+        await tester.tap(find.text('Je ne sais pas'));
+      } else {
+        final right = find.text(ex.options.firstWhere((o) => o.correct).text, findRichText: true).last;
+        await tester.ensureVisible(right);
+        await tester.tap(right);
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continuer'));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('À revoir'), findsOneWidget);
+    expect(due.reps, isNot(reps)); // graded
+    expect(store.answers(0).total, greaterThanOrEqualTo(asked));
+  });
+
+  testWidgets('home, practice and progress fit a phone with large text', (tester) async {
+    phone(tester);
+    final pages = <Widget Function()>[
+      () => Scaffold(body: LearnTab()), // ignore: prefer_const_constructors
+      () => Scaffold(body: PracticeTab()), // ignore: prefer_const_constructors
+      () => const ProgressPage(),
+    ];
+    for (final scale in [1.0, 2.0]) {
+      for (final (i, page) in pages.indexed) {
+        await tester.pumpWidget(
+          app(
+            KeyedSubtree(key: ValueKey((scale, i)), child: page()),
+            textScale: scale,
+          ),
+        );
+        await tester.pumpAndSettle();
+        for (var n = 0; n < 10; n++) {
+          await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+          await tester.pumpAndSettle(); // an overflow fails the test
+        }
+      }
     }
   });
 

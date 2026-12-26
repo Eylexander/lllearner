@@ -10,8 +10,21 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// meaning: characters → French; recall: French → characters; listen: audio → French;
-/// tones: characters and audio → the pinyin with the right tones.
-enum Kind { meaning, recall, listen, tones }
+/// tones: characters and audio → the pinyin with the right tones; cloze: a sentence and its French → the
+/// missing word; write: French → the word, typed; build: a sentence heard → its words in order.
+enum Kind {
+  meaning(Skill.reading, 0),
+  listen(Skill.listening, 0),
+  recall(Skill.writing, 1),
+  tones(Skill.tones, 1),
+  cloze(Skill.reading, 1),
+  write(Skill.writing, 2),
+  build(Skill.listening, 2);
+
+  const Kind(this.skill, this.difficulty);
+  final Skill skill;
+  final int difficulty; // 0 to 2
+}
 
 class Option {
   const Option(this.text, {this.word, this.correct = false});
@@ -21,10 +34,33 @@ class Option {
 }
 
 class Exercise {
-  Exercise(this.word, this.kind, this.options);
+  Exercise(this.word, this.kind, this.options, {this.sentence});
   final Word word;
   final Kind kind;
-  final List<Option> options;
+  final List<Option> options; // build: the tiles, a few of them useless; write: none
+  final Example? sentence; // cloze, build
+}
+
+final _text = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
+/// A sentence's words without punctuation, to put back in order: the deck's, or what spaces separate.
+List<String> tiles(String sentence) => [
+  for (final t in store.course.hasCharacters ? store.segment(sentence).map((s) => s.$1) : sentence.split(' '))
+    if (t.replaceAll(RegExp(r'[^\p{L}\p{N}]', unicode: true), '') case final s when s.contains(_text)) s,
+];
+
+/// The word that what was typed stands for, or null if it's wrong: [w] in characters, romanized (without
+/// tones: they have their own exercise) or in zhuyin, or another word of [deck] with one of its French senses.
+Word? typedWord(Word w, String typed, Iterable<Word> deck) {
+  String clean(String s) => s.replaceAll(RegExp(r'[^\p{L}]|[ˊˇˋ]', unicode: true), '');
+  final said = clean(typed), sound = plain(said).replaceAll('v', 'u'); // nv, as keyboards write nü
+  if (said.isEmpty) return null;
+  bool same(Word o) => clean(o.hanzi) == said || clean(o.sound) == sound || clean(o.zhuyin) == said;
+  Set<String> senses(Word o) =>
+      {for (final s in o.fr.split(';')) plain(s.replaceAll(RegExp(r'\(.*?\)'), '').trim())}..remove('');
+  if (same(w)) return w;
+  final mine = senses(w);
+  return deck.where((o) => same(o) && senses(o).any(mine.contains)).firstOrNull;
 }
 
 /// Words to draw wrong answers from: the given ones, words already learned, and the
@@ -50,6 +86,29 @@ Exercise? makeExercise(Word w, Kind kind, List<Word> pool, Random rng, {Set<Word
     if (wrong.length < 3) return null;
     return Exercise(w, kind, [Option(w.roman, word: w, correct: true), for (final r in wrong) Option(r)]..shuffle(rng));
   }
+  if (kind == Kind.write) return w.hanzi.length > 8 ? null : Exercise(w, kind, const []);
+  if (kind == Kind.build) {
+    final e = (store.examples(w).toList()..shuffle(rng))
+        .where((e) => tiles(e.hanzi).length >= 3 && tiles(e.hanzi).length <= 8)
+        .firstOrNull;
+    if (e == null) return null;
+    final extra = pool.where((o) => !e.hanzi.contains(o.hanzi) && o.hanzi.length <= 4).toList()..shuffle(rng);
+    return Exercise(
+      w,
+      kind,
+      [for (final t in tiles(e.hanzi)) Option(t), for (final o in extra.take(2)) Option(o.hanzi)]..shuffle(rng),
+      sentence: e,
+    );
+  }
+  final sentence = kind != Kind.cloze
+      ? null
+      // Where it stands as a word of its own, not inside another one.
+      : (store.examples(w).toList()..shuffle(rng)).where((e) {
+          final words = store.segment(e.hanzi);
+          final alone = words.where((s) => s.$1 == w.hanzi).length;
+          return words.length > 2 && alone > 0 && e.hanzi.split(w.hanzi).length == alone + 1;
+        }).firstOrNull;
+  if (kind == Kind.cloze && sentence == null) return null;
   final others =
       pool
           .where(
@@ -59,7 +118,8 @@ Exercise? makeExercise(Word w, Kind kind, List<Word> pool, Random rng, {Set<Word
                 o.sound != w.sound &&
                 o.core != w.core &&
                 !o.fr.contains(w.fr) &&
-                !w.fr.contains(o.fr),
+                !w.fr.contains(o.fr) &&
+                !(sentence?.hanzi.contains(o.hanzi) ?? false),
           )
           .toList()
         ..shuffle(rng);
@@ -79,15 +139,16 @@ Exercise? makeExercise(Word w, Kind kind, List<Word> pool, Random rng, {Set<Word
     picked.add(o);
   }
   if (picked.length < 3) return null;
-  String label(Word o) => kind == Kind.recall ? o.hanzi : o.fr;
+  String label(Word o) => kind == Kind.recall || kind == Kind.cloze ? o.hanzi : o.fr;
   return Exercise(
     w,
     kind,
     [Option(label(w), word: w, correct: true), for (final o in picked) Option(label(o), word: o)]..shuffle(rng),
+    sentence: sentence,
   );
 }
 
-/// One multiple-choice question; after an answer, a feedback panel with the right
+/// One question; after an answer, a feedback panel with the right
 /// word and a Continue button that calls [onDone] with whether it was right.
 class ExerciseView extends StatefulWidget {
   const ExerciseView({super.key, required this.exercise, required this.onDone, this.onAnswer});
@@ -103,21 +164,55 @@ class _ExerciseViewState extends State<ExerciseView> {
   /// "Je ne sais pas": a miss that shows the answer, instead of guessing.
   static const _dunno = Option('');
   Option? picked;
+  bool? right; // null until answered
+  Word? said; // write: the word typed, when it's another right one
+  final typed = TextEditingController();
+  final chosen = <Option>[]; // build: the tiles in the learner's order
 
   Exercise get ex => widget.exercise;
+  bool get answered => right != null;
 
   @override
   void initState() {
     super.initState();
     if (ex.kind == Kind.listen || ex.kind == Kind.tones) play(ex.word);
+    if (ex.kind == Kind.build) speak(ex.sentence!.hanzi);
+  }
+
+  @override
+  void dispose() {
+    typed.dispose();
+    super.dispose();
   }
 
   void answer(Option o) {
-    if (picked != null) return;
-    o.correct ? HapticFeedback.lightImpact() : HapticFeedback.heavyImpact();
-    setState(() => picked = o);
-    if (ex.kind == Kind.meaning || ex.kind == Kind.recall) play(ex.word);
-    widget.onAnswer?.call(o.correct);
+    if (!answered) _end(o.correct, o);
+  }
+
+  void _checkTyped() {
+    if (answered || typed.text.trim().isEmpty) return;
+    said = typedWord(ex.word, typed.text, store.words);
+    _end(said != null);
+  }
+
+  void _checkOrder() {
+    if (!answered) _end(chosen.map((o) => o.text).join() == tiles(ex.sentence!.hanzi).join());
+  }
+
+  void _end(bool ok, [Option? o]) {
+    ok ? HapticFeedback.lightImpact() : HapticFeedback.heavyImpact();
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      right = ok;
+      picked = o;
+    });
+    if (ex.sentence case final e?) {
+      speak(e.hanzi);
+    } else if (ex.kind != Kind.listen && ex.kind != Kind.tones) {
+      play(ex.word);
+    }
+    store.recordAnswer(ex.kind.skill, ok);
+    widget.onAnswer?.call(ok);
   }
 
   @override
@@ -131,7 +226,12 @@ class _ExerciseViewState extends State<ExerciseView> {
       Kind.recall => 'Comment dit-on…',
       Kind.listen => 'Écoutez : que veut dire ce mot ?',
       Kind.tones => 'Quels sont les bons tons ?',
+      Kind.cloze => 'Quel mot manque ?',
+      Kind.write => 'Écrivez en ${store.course.writing} ou en ${store.course.romanization}',
+      Kind.build => 'Écoutez, puis reconstituez la phrase',
     };
+    void listen({bool slow = false}) =>
+        ex.kind == Kind.build ? speak(ex.sentence!.hanzi, slow: slow) : play(w, slow: slow);
     final listenButtons = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -139,13 +239,13 @@ class _ExerciseViewState extends State<ExerciseView> {
           iconSize: 40,
           padding: const EdgeInsets.all(18),
           tooltip: 'Écouter',
-          onPressed: () => play(w),
+          onPressed: listen,
           icon: const Icon(Icons.volume_up_rounded),
         ),
         const SizedBox(width: 12),
         IconButton.filledTonal(
           tooltip: 'Écouter lentement',
-          onPressed: () => play(w, slow: true),
+          onPressed: () => listen(slow: true),
           icon: const Icon(Icons.slow_motion_video),
         ),
       ],
@@ -157,8 +257,35 @@ class _ExerciseViewState extends State<ExerciseView> {
           if (hint) ...[const SizedBox(height: 4), Pronunciation(w, size: 20)],
         ],
       ),
-      Kind.recall => Text('« ${w.fr} »', textAlign: TextAlign.center, style: tt.headlineSmall),
-      Kind.listen => listenButtons,
+      Kind.recall || Kind.write => Text('« ${w.fr} »', textAlign: TextAlign.center, style: tt.headlineSmall),
+      Kind.cloze => Column(
+        children: [
+          Text.rich(
+            TextSpan(
+              style: script(26),
+              children: [
+                for (final (i, part) in ex.sentence!.hanzi.split(w.hanzi).indexed) ...[
+                  if (i > 0)
+                    TextSpan(
+                      text: answered ? w.hanzi : ' ____ ',
+                      semanticsLabel: answered ? null : ' mot manquant ',
+                      style: TextStyle(color: cs.primary, fontWeight: FontWeight.w700),
+                    ),
+                  TextSpan(text: part),
+                ],
+              ],
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            ex.sentence!.fr,
+            textAlign: TextAlign.center,
+            style: tt.bodyLarge?.copyWith(color: cs.onSurfaceVariant),
+          ),
+        ],
+      ),
+      Kind.listen || Kind.build => listenButtons,
       Kind.tones => Column(
         children: [
           FittedBox(child: Hanzi(w.hanzi, w.roman, size: 56, weight: FontWeight.w600, toneColors: false)),
@@ -183,23 +310,49 @@ class _ExerciseViewState extends State<ExerciseView> {
                 ),
               ),
               const SizedBox(height: 20),
-              for (final o in ex.options) ...[
-                _OptionTile(
-                  option: o,
-                  kind: ex.kind,
-                  state: picked == null
-                      ? null
-                      : o.correct
-                      ? true
-                      : o == picked
-                      ? false
-                      : null,
-                  revealed: picked != null,
-                  onTap: () => answer(o),
+              if (ex.kind == Kind.write) ...[
+                TextField(
+                  controller: typed,
+                  autofocus: true,
+                  enabled: !answered,
+                  autocorrect: false,
+                  textInputAction: TextInputAction.done,
+                  style: script(24),
+                  textAlign: TextAlign.center,
+                  decoration: InputDecoration(border: const OutlineInputBorder(), helperText: hintFor(w)),
+                  onSubmitted: (_) => _checkTyped(),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 16),
+                if (!answered) _CheckButton(_checkTyped),
               ],
-              if (picked == null)
+              if (ex.kind == Kind.build) ...[
+                _Tiles(
+                  options: ex.options,
+                  chosen: chosen,
+                  right: right,
+                  onTap: (o) => setState(() => chosen.contains(o) ? chosen.remove(o) : chosen.add(o)),
+                ),
+                const SizedBox(height: 16),
+                if (!answered) _CheckButton(chosen.isEmpty ? null : _checkOrder),
+              ],
+              if (ex.kind != Kind.build)
+                for (final o in ex.options) ...[
+                  _OptionTile(
+                    option: o,
+                    kind: ex.kind,
+                    state: !answered
+                        ? null
+                        : o.correct
+                        ? true
+                        : o == picked
+                        ? false
+                        : null,
+                    revealed: answered,
+                    onTap: () => answer(o),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+              if (!answered)
                 Center(
                   child: TextButton.icon(
                     onPressed: () => answer(_dunno),
@@ -213,14 +366,84 @@ class _ExerciseViewState extends State<ExerciseView> {
         AnimatedSize(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOut,
-          child: picked == null
+          child: !answered
               ? const SizedBox(width: double.infinity)
               // Read out by screen readers as it appears.
               : Semantics(
                   container: true,
                   liveRegion: true,
-                  child: _Feedback(ex, picked!.correct, widget.onDone, unknown: picked == _dunno),
+                  child: _Feedback(ex, right!, widget.onDone, unknown: picked == _dunno, said: said),
                 ),
+        ),
+      ],
+    );
+  }
+}
+
+/// How long the word to type is.
+String hintFor(Word w) {
+  final n = w.hanzi.length;
+  return '$n ${store.course.hasCharacters ? 'caractère' : 'syllabe'}${n > 1 ? 's' : ''}'
+      '${store.course.hasTones ? ' · les tons sont facultatifs en ${store.course.romanization}' : ''}';
+}
+
+class _CheckButton extends StatelessWidget {
+  const _CheckButton(this.onPressed);
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => FilledButton(
+    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+    onPressed: onPressed,
+    child: const Text('Vérifier'),
+  );
+}
+
+/// Words to put in order: a tap adds one to the sentence or takes it back.
+class _Tiles extends StatelessWidget {
+  const _Tiles({required this.options, required this.chosen, required this.right, required this.onTap});
+  final List<Option> options, chosen;
+  final bool? right;
+  final ValueChanged<Option> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final color = switch (right) {
+      true => context.palette.success.color,
+      false => cs.error,
+      null => cs.outlineVariant,
+    };
+    Widget tile(Option o) => ActionChip(
+      key: ObjectKey(o),
+      label: Text(o.text, style: script(20)),
+      onPressed: right == null ? () => onTap(o) : null,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          constraints: const BoxConstraints(minHeight: 72),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            border: Border.all(color: color, width: right == null ? 1 : 2),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: chosen.isEmpty
+              ? Center(
+                  child: Text('Touchez les mots dans l’ordre', style: TextStyle(color: cs.onSurfaceVariant)),
+                )
+              : Wrap(spacing: 8, runSpacing: 4, children: [for (final o in chosen) tile(o)]),
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.center,
+          children: [
+            for (final o in options)
+              if (!chosen.contains(o)) tile(o),
+          ],
         ),
       ],
     );
@@ -257,7 +480,7 @@ class _OptionTile extends StatelessWidget {
     };
     final w = option.word;
     final label = switch (kind) {
-      Kind.recall => Hanzi(option.text, w?.roman ?? '', size: 26, weight: FontWeight.w500, color: fg),
+      Kind.recall || Kind.cloze => Hanzi(option.text, w?.roman ?? '', size: 26, weight: FontWeight.w500, color: fg),
       Kind.tones => Roman(
         option.text,
         style: tt.titleLarge?.copyWith(color: fg),
@@ -268,7 +491,7 @@ class _OptionTile extends StatelessWidget {
     final detail = w == null
         ? null
         : switch (kind) {
-            Kind.recall => '${pronLine(w)} · ${w.fr}',
+            Kind.recall || Kind.cloze => '${pronLine(w)} · ${w.fr}',
             Kind.tones => w.fr,
             _ => '${w.hanzi} · ${pronLine(w)}',
           };
@@ -293,7 +516,7 @@ class _OptionTile extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Align(alignment: Alignment.centerLeft, child: label),
-                      if (kind == Kind.recall && store.hints && !revealed && w != null)
+                      if ((kind == Kind.recall || kind == Kind.cloze) && store.hints && !revealed && w != null)
                         Text(pronLine(w), style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
                       if (revealed && detail != null) Text(detail, style: script(13, color: fg.withValues(alpha: 0.8))),
                     ],
@@ -315,10 +538,11 @@ class _OptionTile extends StatelessWidget {
 }
 
 class _Feedback extends StatelessWidget {
-  const _Feedback(this.ex, this.correct, this.onDone, {this.unknown = false});
+  const _Feedback(this.ex, this.correct, this.onDone, {this.unknown = false, this.said});
   final Exercise ex;
   final bool correct, unknown;
   final ValueChanged<bool> onDone;
+  final Word? said; // write: what was typed
 
   @override
   Widget build(BuildContext context) {
@@ -354,7 +578,7 @@ class _Feedback extends StatelessWidget {
                   ),
                   IconButton(
                     tooltip: 'Réécouter',
-                    onPressed: () => play(w),
+                    onPressed: () => ex.sentence == null ? play(w) : speak(ex.sentence!.hanzi),
                     icon: Icon(Icons.volume_up_rounded, color: fg),
                   ),
                 ],
@@ -368,6 +592,17 @@ class _Feedback extends StatelessWidget {
                       style: script(20, color: fg, weight: FontWeight.w600),
                     ),
                     TextSpan(text: '  ${pronLine(w)}\n${w.fr}'),
+                    if (said case final s? when s != w)
+                      TextSpan(text: '\nVotre réponse, ${s.hanzi} (${pronLine(s)}), est juste aussi.'),
+                    if (ex.sentence case final e?) ...[
+                      TextSpan(
+                        text: '\n\n${e.hanzi}',
+                        style: script(18, color: fg),
+                      ),
+                      if (e.roman.isNotEmpty && (store.pron != Pron.zhuyin || !store.course.hasZhuyin))
+                        TextSpan(text: '\n${e.roman}'),
+                      TextSpan(text: '\n${e.fr}'),
+                    ],
                   ],
                 ),
               ),

@@ -38,7 +38,6 @@ class ReviewTab extends StatelessWidget {
     final due = store.due.length;
     final mastered = learned.where((w) => w.mastered).length;
     final forecast = store.forecast();
-    final peak = forecast.fold(1, (a, b) => a > b ? a : b);
     final soonest = store.ahead(1).firstOrNull?.due;
 
     return ListView(
@@ -97,84 +96,31 @@ class ReviewTab extends StatelessWidget {
         Text('Les 7 prochains jours', style: tt.titleMedium),
         const SizedBox(height: 12),
         Card(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 120), // taller with large text
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (final (i, n) in forecast.indexed)
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          Text('$n', style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
-                          const SizedBox(height: 4),
-                          Container(
-                            height: 70 * n / peak + 2,
-                            margin: const EdgeInsets.symmetric(horizontal: 6),
-                            decoration: BoxDecoration(
-                              color: i == 0 ? cs.primary : cs.secondary.withValues(alpha: 0.6),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(_day(i), style: tt.labelSmall),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
+          child: Padding(padding: const EdgeInsets.fromLTRB(16, 20, 16, 12), child: DayBars(forecast)),
         ),
         const SizedBox(height: 24),
         Card(
-          color: cs.surfaceContainer,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.lightbulb_outline, color: cs.tertiary),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text('Comment noter une carte', style: tt.titleSmall)),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Essayez de vous rappeler le sens et la prononciation avant de retourner la carte, puis soyez '
-                  'honnête : « Encore » si vous aviez oublié, « Difficile » si ça a été laborieux, « Bien » si '
-                  'c’était juste, « Facile » si c’était immédiat. L’app espace les révisions en conséquence.',
-                  style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
-                ),
-              ],
-            ),
+          clipBehavior: Clip.antiAlias,
+          child: ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            tilePadding: const EdgeInsets.symmetric(horizontal: 20),
+            childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            leading: Icon(Icons.lightbulb_outline, color: cs.tertiary),
+            title: const Text('Comment noter une carte'),
+            children: [
+              Text(
+                'Essayez de vous rappeler le sens et la prononciation avant de retourner la carte, puis soyez '
+                'honnête : « Encore » si vous aviez oublié, « Difficile » si ça a été laborieux, « Bien » si '
+                'c’était juste, « Facile » si c’était immédiat. L’app espace les révisions en conséquence.',
+                style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ],
           ),
         ),
       ],
     );
   }
-
-  static String _day(int i) => switch (i) {
-    0 => 'Auj.',
-    1 => 'Dem.',
-    _ => const [
-      'lun.',
-      'mar.',
-      'mer.',
-      'jeu.',
-      'ven.',
-      'sam.',
-      'dim.',
-    ][DateTime.now().add(Duration(days: i)).weekday - 1],
-  };
 
   static String _when(DateTime d) {
     final diff = d.difference(DateTime.now());

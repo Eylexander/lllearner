@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'fiche.dart';
 import 'lesson.dart';
+import 'quiz.dart';
 import 'review.dart';
 import 'store.dart';
 import 'widgets.dart';
@@ -75,6 +76,30 @@ class _TodayCard extends StatelessWidget {
     final tt = Theme.of(context).textTheme;
     final done = store.learnedToday, goal = store.dailyGoal;
     final due = store.due.length;
+    // The most useful step first: what's about to be forgotten, then new words, then practice once the goal
+    // is reached.
+    final review = (
+      icon: Icons.style_outlined,
+      label: 'Réviser $due mot${due > 1 ? 's' : ''}',
+      onPressed: () => ReviewSession.open(context),
+    );
+    final lesson = (
+      icon: Icons.play_arrow_rounded,
+      label: store.learned.isEmpty ? 'Commencer · ${next?.unit.name}' : 'Leçon ${next?.number} · ${next?.unit.name}',
+      onPressed: () => LessonPage.open(context, next!),
+    );
+    final practice = (
+      icon: Icons.route,
+      label: Mode.guided.title,
+      onPressed: () => QuizSession.open(context, Mode.guided),
+    );
+    final canPractise = store.learned.length >= minLearned;
+    final actions = [
+      if (due > 0) review,
+      if (done >= goal && due == 0 && canPractise) practice,
+      if (next != null) lesson,
+      if ((done < goal || due > 0) && canPractise) practice,
+    ].take(2);
     return Card(
       color: cs.primaryContainer,
       child: Padding(
@@ -118,44 +143,42 @@ class _TodayCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 16),
-            if (next != null)
-              FilledButton.icon(
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-                onPressed: () => LessonPage.open(context, next!),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: Text(
-                  store.learned.isEmpty
-                      ? 'Commencer · ${next!.unit.name}'
-                      : 'Continuer · ${next!.unit.name}, leçon ${next!.number}',
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
+            for (final (i, a) in actions.indexed) ...[
+              if (i > 0) const SizedBox(height: 8),
+              i == 0
+                  ? FilledButton.icon(
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                      onPressed: a.onPressed,
+                      icon: Icon(a.icon),
+                      label: Text(a.label, overflow: TextOverflow.ellipsis),
+                    )
+                  : OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        foregroundColor: cs.onPrimaryContainer,
+                        side: BorderSide(color: cs.onPrimaryContainer.withValues(alpha: 0.4)),
+                      ),
+                      onPressed: a.onPressed,
+                      icon: Icon(a.icon),
+                      label: Text(a.label, overflow: TextOverflow.ellipsis),
+                    ),
+            ],
             if (next != null)
               TextButton.icon(
                 style: TextButton.styleFrom(foregroundColor: cs.onPrimaryContainer),
                 onPressed: () => LessonFiche.open(context, next!),
                 icon: const Icon(Icons.article_outlined),
-                label: const Text('Lire la fiche de la leçon d’abord'),
+                label: const Text('Lire la fiche de la leçon'),
               )
             else
-              Text(
-                'Vous avez appris tout le cours. ${store.course.bravo}',
-                style: tt.titleMedium,
-                textAlign: TextAlign.center,
-              ),
-            if (due > 0) ...[
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  foregroundColor: cs.onPrimaryContainer,
-                  side: BorderSide(color: cs.onPrimaryContainer.withValues(alpha: 0.4)),
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  'Vous avez appris tout le cours. ${store.course.bravo}',
+                  style: tt.titleMedium,
+                  textAlign: TextAlign.center,
                 ),
-                onPressed: () => ReviewSession.open(context),
-                icon: const Icon(Icons.style_outlined),
-                label: Text('Réviser $due carte${due > 1 ? 's' : ''}'),
               ),
-            ],
           ],
         ),
       ),

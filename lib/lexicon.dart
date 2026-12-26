@@ -30,8 +30,15 @@ class LexiconTab extends StatefulWidget {
 }
 
 class _LexiconTabState extends State<LexiconTab> {
+  final search = TextEditingController();
   String q = '';
   _Filter filter = _Filter.all;
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -51,7 +58,19 @@ class _LexiconTabState extends State<LexiconTab> {
             hintText:
                 '${store.course.writing[0].toUpperCase()}${store.course.writing.substring(1)}, '
                 '${store.course.romanization} ou français',
+            controller: search,
             leading: const Icon(Icons.search),
+            trailing: [
+              if (q.isNotEmpty)
+                IconButton(
+                  tooltip: 'Effacer',
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    search.clear();
+                    setState(() => q = '');
+                  },
+                ),
+            ],
             elevation: const WidgetStatePropertyAll(0),
             onChanged: (v) => setState(() => q = v),
           ),

@@ -8,7 +8,7 @@ vocabulary and pronunciation) and **Korean** (한국어: hangul, Revised Romaniz
   pronunciation (tone-colored pinyin or zhuyin for Mandarin), audio (normal and slow), and an example sentence, then
   practised right away (meaning, recall, listening, and tones for Mandarin). Missed questions come back before the end of the lesson.
 - **Spaced repetition**: learned words come back in reviews just before you would forget them.
-- **Practice** that only asks about words you have already learned: mixed quiz, listening, tones, weak points.
+- **Practice** that only asks about words you have already learned: a guided session that adapts to your answers and does your due reviews, or one skill at a time (reading, listening, tones, writing), with a progress page. The method comes from [m98/fluent](https://github.com/m98/fluent) (MIT).
 - **A dictionary** per course: about 6,900 Mandarin words (hand-picked essentials, then the TOCFL levels) and 9,700
   Korean words (essentials, then krdict's learner levels), with 10,700 example sentences.
 - **Material You**: follows the wallpaper colors on Android 12+ (or a chosen accent), light and dark mode, themed

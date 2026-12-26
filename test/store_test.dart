@@ -360,35 +360,6 @@ void main() {
     }
   });
 
-  test('exercises draw wrong answers from nearby or learned words only', () async {
-    final s = await fresh();
-    final lesson = s.nextLesson!;
-    final pool = distractorPool(lesson.words, also: lesson.words);
-    expect(pool.every((w) => w.level <= 1), isTrue); // no advanced vocabulary for a beginner
-    final rng = Random(3);
-    for (final w in lesson.words) {
-      for (final k in Kind.values) {
-        final ex = makeExercise(w, k, pool, rng);
-        if (ex == null) continue;
-        expect(ex.options, hasLength(4));
-        expect(ex.options.where((o) => o.correct), hasLength(1));
-        expect(ex.options.map((o) => o.text).toSet(), hasLength(4));
-      }
-    }
-    // Wrong answers look like the right one: as many characters, when the pool has enough.
-    final near = s.words.take(60).toList();
-    for (final w in lesson.words) {
-      final ex = makeExercise(w, Kind.recall, near, rng)!;
-      expect(ex.options.map((o) => o.text.length).toSet(), {w.hanzi.length}, reason: w.hanzi);
-    }
-    // 你好 'Bonjour' and 早安 'Bonjour (le matin)' mean the same: never options together.
-    final hello = s.byKey('man:你好')!;
-    for (var i = 0; i < 30; i++) {
-      final ex = makeExercise(hello, Kind.meaning, pool, rng)!;
-      expect(ex.options.map((o) => o.word?.hanzi), isNot(contains('早安')));
-    }
-  });
-
   test('wrong answers follow the same rules as computed the slow way', () async {
     final s = await fresh();
     String core(String fr) => plain(fr.split(';').first.replaceAll(RegExp(r'\(.*?\)'), '').trim());
@@ -551,28 +522,142 @@ void main() {
     expect(plain('L’Été-là e\u0301 ㄋㄧˇ'), 'letelaeㄋㄧˇ');
   });
 
-  test('the Korean course: its deck, polite phrases first, no tone exercise', () async {
-    await store.load(dir: dir); // exercises read the global store
-    opened.add(store);
-    store.setCourse(courseById('kor'));
-    expect(store.words.length, greaterThan(9000));
-    final lesson = store.nextLesson!;
-    expect((lesson.words.first.hanzi, lesson.words.first.roman), ('안녕하세요', 'annyeonghaseyo'));
-    final pool = distractorPool(lesson.words, also: lesson.words);
-    final rng = Random(1);
-    for (final w in lesson.words) {
-      expect(makeExercise(w, Kind.tones, pool, rng), isNull);
-      expect(makeExercise(w, Kind.meaning, pool, rng)!.options, hasLength(4));
+  test('typed words: characters, sounds without tones, other words with the same sense', () {
+    Word w(String hanzi, String roman, String fr) => Word('man', hanzi, roman, fr, 'x');
+    final hello = w('你好', 'nǐ hǎo', 'Bonjour ; salut'), hi = w('嗨', 'hāi', 'Salut (familier)');
+    final deck = [hello, hi, w('女', 'nǚ', 'Femme'), w('再見', 'zàijiàn', 'Au revoir')];
+    for (final typed in ['你好', '你好！', 'nihao', 'Ni hao', 'nǐ hǎo', 'ni3 hao3']) {
+      expect(typedWord(hello, typed, deck), hello, reason: typed);
     }
-    final go = store.byKey('kor:가다')!; // conjugated in its examples (갔어요)
-    expect(go.level, 1);
-    expect(store.examples(go), isNotEmpty);
-    expect(store.examples(go).every((e) => e.roman.isNotEmpty && e.fr.isNotEmpty), isTrue);
-    // Sentences split into words, not syllables: 어떻게 isn't 어 'oh'.
-    String seg(String s) => store.segment(s).map((p) => '${p.$1}${p.$2 == null ? '' : '*'}').join('|');
-    expect(seg('학교에 가요.'), '학교*|에| |가요*|.');
-    expect(seg('물을 마셔요'), '물*|을| |마셔요*');
-    expect(seg('어떻게 지내세요?'), isNot(startsWith('어*')));
-    expect(seg('어떻게 지내세요?'), contains('지내*|세요'));
+    expect(typedWord(hello, 'hai', deck), hi);
+    expect(typedWord(deck[2], 'nv', deck), deck[2]);
+    for (final typed in ['', '3', '？', 'zaijian', 'niha']) {
+      expect(typedWord(hello, typed, deck), isNull, reason: typed);
+    }
+  });
+
+  test('skill levels: unknown, then cautious, then recent answers count most', () async {
+    final s = await fresh();
+    void answer(int n, bool ok) {
+      for (var i = 0; i < n; i++) {
+        s.recordAnswer(Skill.listening, ok);
+      }
+    }
+
+    answer(4, true);
+    expect(s.skillLevel(Skill.listening), 0);
+    answer(1, true);
+    expect(s.skillLevel(Skill.listening), 3);
+    answer(15, true);
+    expect((s.skillLevel(Skill.listening), s.skill(Skill.listening).accuracy), (5, 1));
+    answer(20, false);
+    expect(s.skillLevel(Skill.listening), 1);
+    expect(s.answers(0), (right: 20, total: 40));
+    expect(s.answers(1).total, 0);
+    expect(s.weakestSkill, isNot(Skill.listening)); // the others were never practised
+    // Kept by a backup, which refuses impossible figures.
+    final j = jsonDecode(s.backup()) as Map;
+    expect(Store.parseBackup(utf8.encode(jsonEncode(j))).state['skills'], j['state']['skills']);
+    for (final v in [
+      [2, 5],
+      [0.5],
+      [0.5, -1],
+    ]) {
+      j['state']['skills'] = {
+        'man': {'tones': v},
+      };
+      expect(
+        () => Store.parseBackup(utf8.encode(jsonEncode(j))),
+        throwsA(contains('pas une sauvegarde')),
+        reason: '$v',
+      );
+    }
+  });
+
+  group('exercises, which read the global store (loaded once)', () {
+    final dir = Directory.systemTemp.createTempSync('lllearner');
+    setUpAll(() => store.load(dir: dir.path));
+    setUp(() => store.setCourse(courseById('man')));
+    tearDownAll(() {
+      store.close();
+      dir.deleteSync(recursive: true);
+    });
+
+    test('exercises draw wrong answers from nearby or learned words only', () async {
+      final s = store;
+      final lesson = s.nextLesson!;
+      final pool = distractorPool(lesson.words, also: lesson.words);
+      expect(pool.every((w) => w.level <= 1), isTrue); // no advanced vocabulary for a beginner
+      final rng = Random(3);
+      for (final w in lesson.words) {
+        for (final k in Kind.values) {
+          if (k == Kind.write || k == Kind.build) continue; // no wrong answers
+          final ex = makeExercise(w, k, pool, rng);
+          if (ex == null) continue;
+          expect(ex.options, hasLength(4));
+          expect(ex.options.where((o) => o.correct), hasLength(1));
+          expect(ex.options.map((o) => o.text).toSet(), hasLength(4));
+        }
+      }
+      // Wrong answers look like the right one: as many characters, when the pool has enough.
+      final near = s.words.take(60).toList();
+      for (final w in lesson.words) {
+        final ex = makeExercise(w, Kind.recall, near, rng)!;
+        expect(ex.options.map((o) => o.text.length).toSet(), {w.hanzi.length}, reason: w.hanzi);
+      }
+      // 你好 'Bonjour' and 早安 'Bonjour (le matin)' mean the same: never options together.
+      final hello = s.byKey('man:你好')!;
+      for (var i = 0; i < 30; i++) {
+        final ex = makeExercise(hello, Kind.meaning, pool, rng)!;
+        expect(ex.options.map((o) => o.word?.hanzi), isNot(contains('早安')));
+      }
+    });
+
+    test('the Korean course: its deck, polite phrases first, no tone exercise', () async {
+      store.setCourse(courseById('kor'));
+      expect(store.words.length, greaterThan(9000));
+      final lesson = store.nextLesson!;
+      expect((lesson.words.first.hanzi, lesson.words.first.roman), ('안녕하세요', 'annyeonghaseyo'));
+      final pool = distractorPool(lesson.words, also: lesson.words);
+      final rng = Random(1);
+      for (final w in lesson.words) {
+        expect(makeExercise(w, Kind.tones, pool, rng), isNull);
+        expect(makeExercise(w, Kind.meaning, pool, rng)!.options, hasLength(4));
+      }
+      final go = store.byKey('kor:가다')!; // conjugated in its examples (갔어요)
+      expect(go.level, 1);
+      expect(store.examples(go), isNotEmpty);
+      expect(store.examples(go).every((e) => e.roman.isNotEmpty && e.fr.isNotEmpty), isTrue);
+      // Sentences split into words, not syllables: 어떻게 isn't 어 'oh'.
+      String seg(String s) => store.segment(s).map((p) => '${p.$1}${p.$2 == null ? '' : '*'}').join('|');
+      expect(seg('학교에 가요.'), '학교*|에| |가요*|.');
+      expect(seg('물을 마셔요'), '물*|을| |마셔요*');
+      expect(seg('어떻게 지내세요?'), isNot(startsWith('어*')));
+      expect(seg('어떻게 지내세요?'), contains('지내*|세요'));
+    });
+
+    test('blanks are whole words, and sentences can be put back together', () async {
+      final rng = Random(3);
+      for (final c in courses) {
+        store.setCourse(c);
+        var clozes = 0, builds = 0;
+        for (final w in store.words.take(400)) {
+          final pool = distractorPool([w]);
+          if (makeExercise(w, Kind.cloze, pool, rng) case final ex?) {
+            clozes++;
+            final s = ex.sentence!.hanzi;
+            expect(store.segment(s).where((t) => t.$1 == w.hanzi).length, s.split(w.hanzi).length - 1, reason: s);
+            expect(ex.options.where((o) => !o.correct && s.contains(o.text)), isEmpty, reason: s);
+            expect(ex.options, hasLength(4));
+          }
+          if (makeExercise(w, Kind.build, pool, rng) case final ex?) {
+            builds++;
+            expect(ex.options.map((o) => o.text), containsAll(tiles(ex.sentence!.hanzi)));
+            expect(ex.options.length, lessThanOrEqualTo(10));
+          }
+        }
+        expect((c.id, clozes > 100, builds > 100), (c.id, true, true), reason: '$clozes $builds');
+      }
+    });
   });
 }

@@ -63,7 +63,7 @@ class _LessonPageState extends State<LessonPage> {
     if (practice) {
       steps.addAll(
         _exercises([
-          for (final w in words) ...[Kind.meaning, Kind.recall, _ear()].map((k) => (w, k)),
+          for (final w in words) ...[Kind.cloze, Kind.recall, _ear()].map((k) => (w, k)),
         ]),
       );
     } else {

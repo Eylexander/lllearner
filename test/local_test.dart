@@ -98,14 +98,14 @@ void main() {
     double y(String text) => tester.getTopLeft(find.text(text)).dy;
     await tester.showKeyboard(find.widgetWithText(TextField, '我想喝珍珠奶茶'));
     expect(tester.testTextInput.isVisible, isTrue);
-    const forClaude = ['Leçon sur mesure', 'Expliquer mes erreurs', 'Entraînement ciblé', 'Petite histoire'];
+    const forClaude = ['Leçon sur mesure', 'Expliquer mes erreurs', 'Entraînement ciblé', 'Lecture', 'Rédaction'];
     final note = tester.getTopLeft(find.textContaining('elles s’ouvrent dans Claude')).dy;
     for (final title in forClaude) {
       expect(y(title), greaterThan(note));
       await tester.tap(find.text(title));
       await tester.pump();
     }
-    expect(opened, hasLength(4));
+    expect(opened, hasLength(5));
     expect(tester.testTextInput.isVisible, isFalse); // or it would come back over the page
     expect(opened.first, contains('8 nouveaux mots'));
 

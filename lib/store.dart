@@ -135,6 +135,17 @@ class Unit {
 
 enum Pron { pinyin, zhuyin, both }
 
+/// What the exercises train, each with its level (after the mastery tracking of m98/fluent).
+enum Skill {
+  reading('Lecture'),
+  listening('Écoute'),
+  tones('Tons'),
+  writing('Écriture');
+
+  const Skill(this.label);
+  final String label;
+}
+
 /// A backup file's content, checked by [Store.parseBackup]: rows of the `progress` and `imported`
 /// tables, and the state JSON.
 typedef Backup = ({
@@ -165,6 +176,8 @@ class Store extends ChangeNotifier {
   List<Unit> units = [];
   List<String> mistakes = []; // keys, most recent first
   Map<String, List<String>> _patterns = {}; // per course: recurring errors noted by Claude, most recent first
+  Map<String, Map<String, List<num>>> _skills = {}; // per course and skill: recent accuracy (0-1), number of answers
+  Map<String, Map<String, List<num>>> _answers = {}; // per course and day, two weeks: right answers, all answers
   int _streak = 0, _newToday = 0;
   String _lastDay = '';
   List<String> days = []; // days with activity, most recent last (for the streak calendar)
@@ -233,6 +246,12 @@ class Store extends ChangeNotifier {
     this.onboarded = j['onboarded'] ?? onboarded;
     mistakes = List<String>.from(j['mistakes'] ?? []);
     _patterns = {for (final MapEntry(:key, :value) in (j['patterns'] as Map? ?? {}).entries) key: List.from(value)};
+    Map<String, Map<String, List<num>>> counts(Object? v) => {
+      for (final c in (v as Map? ?? {}).entries)
+        c.key: {for (final e in (c.value as Map).entries) e.key: List<num>.from(e.value)},
+    };
+    _skills = counts(j['skills']);
+    _answers = counts(j['answers']);
     _streak = j['streak'] ?? 0;
     _lastDay = j['lastDay'] ?? '';
     _newToday = j['newToday'] ?? 0;
@@ -701,6 +720,56 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// An answer to an exercise, for the skill's level and the week's figures; shown by nothing on the
+  /// exercise's own page, so the UI isn't rebuilt.
+  void recordAnswer(Skill skill, bool correct) {
+    final right = correct ? 1 : 0;
+    final s = (_skills[course.id] ??= {})[skill.name] ??= [0.0, 0];
+    s[1]++;
+    s[0] += (right - s[0]) / min(s[1], 20); // the average of the first 20, then mostly of the latest ones
+    final days = _answers[course.id] ??= {};
+    final d = days[_today] ??= [0, 0];
+    d[0] += right;
+    d[1]++;
+    days.removeWhere((day, _) => day.compareTo(_day(DateTime.now().subtract(const Duration(days: 14)))) < 0);
+    _saveMeta();
+  }
+
+  /// The current course's skills.
+  List<Skill> get skills => [
+    for (final s in Skill.values)
+      if (s != Skill.tones || course.hasTones) s,
+  ];
+
+  /// Recent accuracy (0-1) and number of answers.
+  ({double accuracy, int answers}) skill(Skill s) => switch (_skills[course.id]?[s.name]) {
+    [final a, final n] => (accuracy: a.toDouble(), answers: n.toInt()),
+    _ => (accuracy: 0, answers: 0),
+  };
+
+  /// 0 while there are too few answers to tell, then 1 to 5: fluent's thresholds.
+  int skillLevel(Skill s) {
+    final (:accuracy, :answers) = skill(s);
+    if (answers < 5) return 0;
+    final level = 1 + [.5, .65, .8, .9].where((t) => accuracy >= t).length;
+    return answers < 20 ? min(level, 3) : level;
+  }
+
+  /// The skill to work on: one hardly practised, else the least accurate.
+  Skill get weakestSkill {
+    double rank(Skill s) => skillLevel(s) == 0 ? skill(s).answers / 100 - 1 : skill(s).accuracy;
+    return skills.reduce((a, b) => rank(b) < rank(a) ? b : a);
+  }
+
+  /// Right and total answers of a day, [ago] days before today.
+  ({int right, int total}) answers(int ago) {
+    final now = DateTime.now();
+    return switch (_answers[course.id]?[_day(DateTime(now.year, now.month, now.day - ago))]) {
+      [final r, final t] => (right: r.toInt(), total: t.toInt()),
+      _ => (right: 0, total: 0),
+    };
+  }
+
   void _touchDay() {
     if (_lastDay == _today) return;
     _streak = streak + 1;
@@ -740,6 +809,8 @@ class Store extends ChangeNotifier {
     'onboarded': onboarded,
     'mistakes': mistakes,
     'patterns': _patterns,
+    'skills': _skills,
+    'answers': _answers,
     'streak': _streak,
     'lastDay': _lastDay,
     'newToday': _newToday,
@@ -821,7 +892,9 @@ class Store extends ChangeNotifier {
           !within(s.speechRate, 0.2, 0.6) ||
           !within(s.reminderAt, 0, 24 * 60 - 1) ||
           !within(s.seed, 0, seeds.length - 1) ||
-          s._voices.values.any((v) => v['name'] == null || v['locale'] == null)) {
+          s._voices.values.any((v) => v['name'] == null || v['locale'] == null) ||
+          s._skills.values.expand((m) => m.values).any((v) => v.length != 2 || !within(v[0], 0, 1) || v[1] < 0) ||
+          s._answers.values.expand((m) => m.values).any((v) => v.length != 2 || !within(v[0], 0, v[1]))) {
         fail();
       }
       return (date: DateTime.parse(j['date']), progress: progress, imported: imported, state: s._state);

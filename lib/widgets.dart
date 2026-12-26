@@ -5,6 +5,7 @@ import 'characters.dart';
 import 'course.dart';
 import 'details.dart';
 import 'pinyin.dart';
+import 'progress.dart';
 import 'settings.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -352,12 +353,81 @@ void showStreakSheet(BuildContext context) => showModalBottomSheet(
                   }(),
               ],
             ),
+            const SizedBox(height: 20),
+            OutlinedButton.icon(
+              onPressed: () {
+                final nav = Navigator.of(context)..pop();
+                ProgressPage.open(nav.context);
+              },
+              icon: const Icon(Icons.insights),
+              label: const Text('Mes progrès'),
+            ),
           ],
         ),
       ),
     );
   },
 );
+
+/// A bar for each day, from [firstDay] days after today; today's stands out.
+class DayBars extends StatelessWidget {
+  const DayBars(this.values, {super.key, this.firstDay = 0});
+  final List<int> values;
+  final int firstDay;
+
+  static String _day(int i) => switch (i) {
+    -1 => 'Hier',
+    0 => 'Auj.',
+    1 => 'Dem.',
+    _ => const [
+      'lun.',
+      'mar.',
+      'mer.',
+      'jeu.',
+      'ven.',
+      'sam.',
+      'dim.',
+    ][DateTime.now().add(Duration(days: i)).weekday - 1],
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final peak = values.fold(1, (a, b) => a > b ? a : b);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 120), // taller with large text
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          for (final (i, n) in values.indexed)
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  Text('$n', style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
+                  const SizedBox(height: 4),
+                  Container(
+                    height: 70 * n / peak + 2,
+                    margin: const EdgeInsets.symmetric(horizontal: 6),
+                    decoration: BoxDecoration(
+                      color: i + firstDay == 0 ? cs.primary : cs.secondary.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(_day(i + firstDay), style: tt.labelSmall),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
 
 /// Icon, title, message and an optional action, centered: for empty or finished screens.
 class EmptyState extends StatelessWidget {

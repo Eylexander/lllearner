@@ -31,7 +31,7 @@ void main() {
       store.learn(w);
     }
     await tester.pumpAndSettle();
-    expect(find.textContaining('Continuer'), findsOneWidget);
+    expect(find.textContaining('Leçon 2'), findsOneWidget);
     expect(find.descendant(of: find.byType(StreakChip), matching: find.text('1')), findsOneWidget);
   });
 }

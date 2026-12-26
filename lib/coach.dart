@@ -30,7 +30,8 @@ String get _deckFormat =>
 // the profile then hands to every later session.
 const _rules = '''Règles de la séance :
 - Exercices un par un : pose une seule question, puis arrête-toi et attends ma réponse. Ne donne jamais la réponse ni un indice qui la trahit dans la question.
-- À chacune de mes réponses : une note sur 10, les erreurs (grave, moyenne ou mineure) expliquées en une phrase, puis la version correcte, que je recopierai.
+- À chacune de mes réponses : ce qui est réussi, une note sur 10, les erreurs (grave, moyenne ou mineure) expliquées en une phrase, puis la version correcte. Après une erreur grave, fais-la-moi recopier avant de continuer.
+- Adapte la difficulté toutes les 3 ou 4 réponses : plus simple sous 50 % de réussite, plus dur au-dessus de 70 %.
 - Quand tu repères une erreur récurrente ou révélatrice (ton, ordre des mots, particule, mot mal choisi…), termine ta réponse par un bloc de code JSON [{"erreur": "description courte et précise, en français, avec un exemple"}] (dans le même tableau que les nouveaux mots s'il y en a), pour que mon application la garde en mémoire. Ne renvoie pas une erreur déjà listée dans mon profil.''';
 
 String _profile() {
@@ -40,6 +41,11 @@ String _profile() {
   final recent = store.mistakes.map(store.byKey).whereType<Word>().take(10);
   String fmt(Word w) => '${w.hanzi} (${w.roman}, « ${w.fr} »)';
   final next = store.nextLesson;
+  final levels = [
+    for (final s in store.skills)
+      if (store.skillLevel(s) > 0)
+        '${s.label.toLowerCase()} ${store.skillLevel(s)}/5 (${(store.skill(s).accuracy * 100).round()} %)',
+  ].join(', ');
   return '''Mon profil d'apprenant :
 - Francophone, j'apprends ${c.claude}. Réponds-moi en français.
 ${store.about.trim().isEmpty ? '' : '- À propos de moi (adapte tes exemples, thèmes et mots à ça) : ${store.about.trim()}\n'}- Mots appris : ${seen.length}/${store.words.length}, dont ${seen.where((w) => w.mastered).length} maîtrisés. Série : ${store.streak} jour(s).
@@ -47,7 +53,7 @@ ${store.about.trim().isEmpty ? '' : '- À propos de moi (adapte tes exemples, th
 - Derniers mots appris : ${seen.reversed.take(12).map((w) => w.hanzi).join('、')}.
 - Mots difficiles : ${hard.isEmpty ? "aucun pour l'instant" : hard.map(fmt).join(', ')}.
 - Erreurs récentes : ${recent.isEmpty ? 'aucune' : recent.map(fmt).join(', ')}.
-- Erreurs récurrentes notées lors de nos séances : ${store.patterns.isEmpty ? 'aucune pour l’instant' : store.patterns.join(' ; ')}.''';
+${levels.isEmpty ? '' : '- Compétences, d’après mes exercices : $levels.\n'}- Erreurs récurrentes notées lors de nos séances : ${store.patterns.isEmpty ? 'aucune pour l’instant' : store.patterns.join(' ; ')}.''';
 }
 
 enum Assistant { claudeApp, claudeApi, local }
@@ -197,12 +203,28 @@ class _CoachTabState extends State<CoachTab> {
       ),
       (
         icon: Icons.menu_book,
-        title: 'Petite histoire',
-        subtitle: 'Un court texte avec uniquement les mots que je connais',
+        title: 'Lecture',
+        subtitle: 'Un court texte avec les mots que vous connaissez, puis des questions',
         onTap: () => askClaude(
-          'Écris une très courte histoire (6 à 8 phrases) en utilisant presque uniquement mes derniers mots '
-          'appris et des mots plus simples. Donne chaque phrase en ${c.writing}, puis en ${c.romanization}, puis '
-          'en français, et pose-moi 3 questions de compréhension à la fin.',
+          'Fais-moi une séance de lecture. Écris un court texte (6 à 8 phrases) d’un genre varié (message, annonce, '
+          'histoire, petit article…), presque uniquement avec mes mots appris et des mots plus simples, en '
+          '${c.writing} seulement, sans ${c.romanization} ni traduction, puis attends que je te dise « prêt ». '
+          'Pose-moi ensuite 5 questions, une par une : l’idée principale, un détail, un mot en contexte, une '
+          'déduction, un vrai ou faux. Après chaque réponse, cite le passage du texte qui la justifie. À la fin, '
+          'donne le texte complet avec ${c.romanization} et traduction, puis ses mots nouveaux. $_deckFormat',
+        ),
+      ),
+      (
+        icon: Icons.edit_note,
+        title: 'Rédaction',
+        subtitle: 'Un message à écrire, corrigé et noté en détail',
+        onTap: () => askClaude(
+          'Fais-moi une séance d’écriture. Propose une seule situation de la vie courante ${c.region}, adaptée à mon '
+          'niveau (message à un ami, demande à un commerçant, annonce, petit mail poli…), avec la longueur attendue, '
+          'ce que je dois y mettre et le ton (familier ou poli). Attends mon texte entier sans m’aider, puis '
+          'corrige-le : ce qui est réussi, les erreurs par gravité avec leur explication, le texte corrigé en '
+          '${c.writing} et en ${c.romanization}, et une note sur 10 pour la grammaire, le vocabulaire, '
+          'l’organisation et la clarté. Sous 7 sur 10, propose-moi de le réécrire.',
         ),
       ),
     ]);
@@ -294,7 +316,8 @@ class _CoachTabState extends State<CoachTab> {
                                 'seule réplique à la fois, simple et adaptée à mon niveau (réutilise mes mots), avec '
                                 '${c.romanization} et la traduction française entre parenthèses. Après chacune de mes '
                                 'réponses, corrige brièvement mes erreurs (${c.hasTones ? 'tons, ' : ''}grammaire, tournure '
-                                'plus naturelle) avant '
+                                'plus naturelle), en regardant d’abord si le message passe : ne relève que ce qui gêne la compréhension ou '
+                                'revient souvent, et propose une façon plus naturelle de le dire, avant '
                                 'de continuer. Commence !',
                               ),
                       ),
