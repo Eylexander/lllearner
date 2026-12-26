@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'audio.dart';
 import 'local.dart' show sceneLine;
 import 'store.dart';
 import 'widgets.dart';
@@ -72,6 +74,7 @@ class ChatPage extends StatefulWidget {
     this.title = 'Assistant',
     this.ask = _askClaude,
     this.close,
+    this.hear,
     this.local = false,
     this.opening,
     this.header,
@@ -83,12 +86,17 @@ class ChatPage extends StatefulWidget {
 
   /// The next reply, whole or piece by piece; its errors are user-facing messages.
   final Stream<String> Function(List<Map<String, String>> messages) ask;
+
+  /// What the learner says in a recording ([stopRecording]), like [ask]. Null: they can only write.
+  final Stream<String> Function(Uint8List pcm)? hear;
   final VoidCallback? close; // called when the page closes
   final bool local; // a local model answers (local.dart)
 
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
+
+enum _Mic { off, starting, on, hearing }
 
 class _ChatPageState extends State<ChatPage> {
   late final msgs = [
@@ -102,14 +110,28 @@ class _ChatPageState extends State<ChatPage> {
   String? text; // what it wrote so far, null until its first piece
   String? error;
 
+  _Mic mic = _Mic.off;
+  Timer? limit; // of the recording
+  StreamSubscription<String>? hearing; // while the assistant writes down what was said
+  AppLifecycleListener? lifecycle;
+  String? unheard; // why nothing was written down
+  bool spoken = false; // the line being written was said
+  bool aloud = false; // so its reply is read aloud
+
   @override
   void initState() {
     super.initState();
     if (widget.opening == null) _send();
+    // Never records behind another app.
+    if (widget.hear != null) lifecycle = AppLifecycleListener(onHide: _transcribe);
   }
 
   @override
   void dispose() {
+    lifecycle?.dispose();
+    limit?.cancel();
+    if (mic == _Mic.on) stopRecording();
+    hearing?.cancel();
     reply?.cancel();
     widget.close?.call();
     input.dispose();
@@ -130,7 +152,11 @@ class _ChatPageState extends State<ChatPage> {
             text = null; // asked again as a whole
             _end(e is String ? e : 'Une erreur est survenue : réessayez');
           },
-          onDone: () => _end('L’assistant n’a rien répondu'),
+          onDone: () {
+            final line = aloud ? sceneLine(text ?? '').hanzi : '';
+            _end('L’assistant n’a rien répondu');
+            if (line.isNotEmpty) speak(line);
+          },
           cancelOnError: true,
         );
   }
@@ -138,6 +164,60 @@ class _ChatPageState extends State<ChatPage> {
   void _stop() {
     reply?.cancel();
     _end('Réponse arrêtée');
+  }
+
+  Future<void> _record() async {
+    setState(() {
+      mic = _Mic.starting;
+      unheard = null;
+    });
+    try {
+      await startRecording();
+    } on String catch (e) {
+      if (mounted) _heard(e);
+      return;
+    }
+    if (!mounted) return stopRecording().ignore();
+    limit = Timer(maxRecording, _transcribe);
+    setState(() => mic = _Mic.on);
+  }
+
+  /// Ends the recording and writes it down in the text field, for the learner to check and send.
+  Future<void> _transcribe() async {
+    if (mic != _Mic.on) return;
+    limit?.cancel();
+    setState(() => mic = _Mic.hearing);
+    final pcm = await stopRecording();
+    if (!mounted || mic != _Mic.hearing) return; // closed or stopped meanwhile
+    final line = StringBuffer();
+    hearing = widget.hear!(pcm).listen(
+      (piece) {
+        setState(() => ready = true);
+        line.write(piece);
+      },
+      onError: (e) => _heard(e is String ? e : 'Une erreur est survenue : réessayez'),
+      onDone: () {
+        final said = '$line'.trim().replaceAll(RegExp(r'\s+'), ' ');
+        if (said.isEmpty) return _heard('Rien entendu : réessayez');
+        input.value = TextEditingValue(
+          text: said,
+          selection: TextSelection.collapsed(offset: said.length),
+        );
+        spoken = true;
+        _heard();
+      },
+      cancelOnError: true,
+    );
+  }
+
+  /// The microphone can be used again; [failure] is shown under it (a snackbar would cover it).
+  void _heard([String? failure]) {
+    hearing?.cancel();
+    hearing = null;
+    setState(() {
+      mic = _Mic.off;
+      unheard = failure;
+    });
   }
 
   /// Keeps what was written; [failure] is shown if nothing was.
@@ -177,7 +257,10 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   void _reply() {
-    if (reply != null || input.text.trim().isEmpty) return;
+    if (reply != null || mic != _Mic.off || input.text.trim().isEmpty) return;
+    aloud = spoken;
+    spoken = false;
+    unheard = null;
     msgs.add({'role': 'user', 'content': input.text.trim()});
     input.clear();
     _send();
@@ -247,7 +330,7 @@ class _ChatPageState extends State<ChatPage> {
                   ListTile(
                     leading: Icon(Icons.error_outline, color: cs.error),
                     title: Text(error!),
-                    trailing: TextButton(onPressed: _send, child: const Text('Réessayer')),
+                    trailing: TextButton(onPressed: mic == _Mic.off ? _send : null, child: const Text('Réessayer')),
                   ),
               ],
             ),
@@ -263,6 +346,7 @@ class _ChatPageState extends State<ChatPage> {
                         Expanded(
                           child: TextField(
                             controller: input,
+                            readOnly: mic != _Mic.off, // what is heard replaces the text
                             minLines: 1,
                             maxLines: 4,
                             textInputAction: TextInputAction.send,
@@ -270,13 +354,37 @@ class _ChatPageState extends State<ChatPage> {
                             decoration: const InputDecoration(hintText: 'Votre réponse', border: OutlineInputBorder()),
                             onEditingComplete: () {}, // the keyboard stays for the next reply
                             onSubmitted: (_) => _reply(),
+                            onChanged: (s) {
+                              if (spoken && s.isEmpty) setState(() => spoken = false);
+                            },
                           ),
                         ),
-                        reply == null
-                            ? IconButton(tooltip: 'Envoyer', onPressed: _reply, icon: const Icon(Icons.send))
+                        if (widget.hear != null)
+                          switch (mic) {
+                            _Mic.on => IconButton.filled(
+                              tooltip: 'Terminer',
+                              onPressed: _transcribe,
+                              icon: const Icon(Icons.stop),
+                            ),
+                            _Mic.hearing => const Padding(
+                              padding: EdgeInsets.all(14),
+                              child: SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                            ),
+                            _ => IconButton(
+                              tooltip: 'Parler',
+                              onPressed: mic == _Mic.off && reply == null ? _record : null,
+                              icon: const Icon(Icons.mic),
+                            ),
+                          },
+                        reply == null && mic != _Mic.hearing
+                            ? IconButton(
+                                tooltip: 'Envoyer',
+                                onPressed: mic == _Mic.off ? _reply : null,
+                                icon: const Icon(Icons.send),
+                              )
                             : IconButton(
                                 tooltip: 'Arrêter',
-                                onPressed: _stop,
+                                onPressed: mic == _Mic.hearing ? _heard : _stop,
                                 icon: const Icon(Icons.stop_circle_outlined),
                               ),
                       ],
@@ -285,11 +393,24 @@ class _ChatPageState extends State<ChatPage> {
                 if (widget.local)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                    child: Text(
-                      '${widget.opening == null ? '' : 'Touchez un mot pour le traduire. '}'
-                      'L’assistant peut se tromper.',
-                      textAlign: TextAlign.center,
-                      style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        switch (mic) {
+                          _Mic.on => 'Parlez, puis touchez le carré pour terminer.',
+                          _Mic.hearing =>
+                            ready
+                                ? 'L’assistant écrit ce que vous avez dit…'
+                                : 'Chargement de l’assistant : jusqu’à une minute la première fois…',
+                          _ when unheard != null => unheard!,
+                          _ when spoken => 'Vérifiez votre phrase avant de l’envoyer : l’assistant entend parfois mal.',
+                          _ =>
+                            '${widget.opening == null ? '' : 'Touchez un mot pour le traduire. '}'
+                                'L’assistant peut se tromper.',
+                        },
+                        textAlign: TextAlign.center,
+                        style: tt.bodySmall?.copyWith(color: unheard == null ? cs.onSurfaceVariant : cs.error),
+                      ),
                     ),
                   ),
               ],

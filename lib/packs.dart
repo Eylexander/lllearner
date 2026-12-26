@@ -39,8 +39,8 @@ const catalog = [
     version: 1,
     title: 'Assistant hors ligne',
     description:
-        'Jeux de rôle, fautes fréquentes et explication des mots, sur le téléphone, sans Internet ni compte. Il se '
-        'trompe plus souvent que Claude, qui reste proposé. Prévoyez 3,4 Go d’espace libre.',
+        'Jeux de rôle, à l’écrit ou à voix haute, fautes fréquentes et explication des mots, sur le téléphone, sans '
+        'Internet ni compte. Il se trompe plus souvent que Claude, qui reste proposé. Prévoyez 3,4 Go d’espace libre.',
     // Pinned to a commit: the file behind this address can't change.
     url:
         'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/'

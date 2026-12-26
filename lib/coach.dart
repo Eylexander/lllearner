@@ -92,6 +92,7 @@ void playScene(String label) {
       '(La scène commence.)',
       title: label,
       ask: (messages) => model.play(scene, messages),
+      hear: model.hear,
       close: model.close,
       local: true,
       opening: scene.opening,
@@ -298,7 +299,9 @@ class _CoachTabState extends State<CoachTab> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  local ? 'Jeu de rôle, sans corrections' : 'Jeu de rôle, avec corrections à chaque réplique',
+                  local
+                      ? 'Jeu de rôle, à l’écrit ou à voix haute, sans corrections'
+                      : 'Jeu de rôle, avec corrections à chaque réplique',
                   style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                 ),
                 const SizedBox(height: 12),

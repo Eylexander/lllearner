@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:llamadart/llamadart.dart';
@@ -68,6 +69,37 @@ Example sceneLine(String reply, {bool done = true}) {
   return (hanzi: line, roman: store.romanize(line) ?? '', fr: fr);
 }
 
+/// A recording ([stopRecording]) as the model hears it best: a WAV file at full volume, with half a second of
+/// silence on each side, or it often misses the first syllable. Null if nothing was said.
+Uint8List? wav(Uint8List pcm) {
+  final sound = Uint8List.fromList(pcm).buffer.asInt16List(0, pcm.length ~/ 2);
+  final peak = sound.fold(0, (m, s) => max(m, s.abs()));
+  // shortcut: a volume threshold, which a noisy room passes; detect speech if the model invents sentences.
+  if (sound.length < _rate ~/ 4 || peak < 300) return null;
+  const header = 44, silence = _rate ~/ 2;
+  final data = 2 * (sound.length + 2 * silence);
+  final file = ByteData(header + data);
+  void tag(int at, String s) => file.buffer.asUint8List().setAll(at, ascii.encode(s));
+  tag(0, 'RIFF');
+  file.setUint32(4, header - 8 + data, Endian.little);
+  tag(8, 'WAVEfmt ');
+  file.setUint32(16, 16, Endian.little);
+  file.setUint16(20, 1, Endian.little); // PCM
+  file.setUint16(22, 1, Endian.little); // mono
+  file.setUint32(24, _rate, Endian.little);
+  file.setUint32(28, 2 * _rate, Endian.little);
+  file.setUint16(32, 2, Endian.little);
+  file.setUint16(34, 16, Endian.little);
+  tag(36, 'data');
+  file.setUint32(40, data, Endian.little);
+  for (final (i, s) in sound.indexed) {
+    file.setInt16(header + 2 * (silence + i), (s * 29000 / peak).round(), Endian.little);
+  }
+  return file.buffer.asUint8List();
+}
+
+const _rate = 16000;
+
 /// A model on the phone, loaded by the first question (off the UI thread, like the answers) and kept
 /// in memory until [close].
 class LocalModel {
@@ -79,7 +111,16 @@ class LocalModel {
   /// The answer to [messages] with the instructions of [system], piece by piece; the first piece is empty
   /// and means that the model is loaded. Cancelling the subscription stops the model. Throws
   /// user-facing messages. [schema]: of the JSON to answer with, where the engine can enforce one.
-  Stream<String> ask(String system, List<Map<String, String>> messages, {Map<String, dynamic>? schema}) async* {
+  Stream<String> ask(String system, List<Map<String, String>> messages, {Map<String, dynamic>? schema}) {
+    LlamaChatMessage message(LlamaChatRole role, String text) => LlamaChatMessage.fromText(role: role, text: text);
+    return _answer([
+      message(LlamaChatRole.system, system),
+      for (final m in messages)
+        message(m['role'] == 'user' ? LlamaChatRole.user : LlamaChatRole.assistant, m['content']!),
+    ], schema);
+  }
+
+  Stream<String> _answer(List<LlamaChatMessage> messages, [Map<String, dynamic>? schema]) async* {
     final LlamaEngine engine;
     Map<String, dynamic>? json;
     try {
@@ -93,14 +134,9 @@ class LocalModel {
       throw e is String ? e : _failure(e, 'Le modèle ne se charge pas : supprimez son paquet, puis téléchargez-le');
     }
     yield '';
-    LlamaChatMessage message(LlamaChatRole role, String text) => LlamaChatMessage.fromText(role: role, text: text);
     yield* engine
         .create(
-          [
-            message(LlamaChatRole.system, system),
-            for (final m in messages)
-              message(m['role'] == 'user' ? LlamaChatRole.user : LlamaChatRole.assistant, m['content']!),
-          ],
+          messages,
           params: const GenerationParams(maxTokens: 512, temp: 0, streamBatchTokenThreshold: 1),
           enableThinking: false,
           responseFormat: json,
@@ -125,6 +161,22 @@ class LocalModel {
     store.course.local.scene.replaceFirst('{personnage}', scene.role).replaceFirst('{lieu}', scene.place),
     recent(messages),
   );
+
+  /// What the learner says in a recording ([stopRecording]). Often wrong by a word or two, even with native
+  /// speakers: always let them check it. The engine restarts between hearing and writing (half a second on a PC).
+  Stream<String> hear(Uint8List pcm) async* {
+    final sound = wav(pcm);
+    if (sound == null) throw 'Rien entendu : parlez plus près du micro';
+    yield* _answer([
+      LlamaChatMessage.withContent(
+        role: LlamaChatRole.user,
+        content: [
+          LlamaTextContent(store.course.local.hear),
+          LlamaAudioContent(bytes: sound),
+        ],
+      ),
+    ]);
+  }
 
   /// The model's version of a sentence, for [LocalCourse.filter] only: on its own, it can't be trusted. Null
   /// if it can't be read.

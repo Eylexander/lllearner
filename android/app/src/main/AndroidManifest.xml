@@ -5,6 +5,10 @@
     <!-- The daily reminder (Reminder.kt) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Speaking in the offline role-plays (lib/chat.dart): asked at the first use. Phones without a
+         microphone can still install the app. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <application
         android:label="${appName}"
         android:name="${applicationName}"

@@ -7,7 +7,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'packs.dart';
 import 'store.dart';
 
-// The phone's text-to-speech, the voice packs' clips, and the app's Android channel (MainActivity.kt, Reminder.kt).
+// The phone's text-to-speech, the voice packs' clips, the microphone, and the app's Android channel (MainActivity.kt, Reminder.kt).
 
 final tts = FlutterTts();
 
@@ -96,6 +96,24 @@ Future<List<Map<String, String>>> courseVoices() async {
 
 bool isOnline(Map<String, String> voice) => voice['network_required'] == '1';
 bool isMissing(Map<String, String> voice) => '${voice['features']}'.contains('notInstalled');
+
+/// The longest recording: the assistant hears 30 seconds at most, silences included ([wav] in local.dart).
+const maxRecording = Duration(seconds: 28);
+
+/// Records the microphone, asking for its permission the first time. Throws user-facing messages.
+Future<void> startRecording() async {
+  await stopSpeech(); // or it would be recorded
+  try {
+    await android.invokeMethod('record');
+  } on PlatformException catch (e) {
+    throw e.code == 'denied'
+        ? 'Pour parler, autorisez le micro pour LLLearner dans les réglages du téléphone'
+        : 'Micro indisponible : une autre app l’utilise peut-être';
+  }
+}
+
+/// Ends the recording: 16-bit mono PCM at 16 kHz, kept in memory only.
+Future<Uint8List> stopRecording() async => await android.invokeMethod<Uint8List>('stopRecording') ?? Uint8List(0);
 
 const android = MethodChannel('lllearner/android');
 

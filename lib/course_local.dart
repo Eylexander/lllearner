@@ -16,6 +16,7 @@ class LocalCourse {
     required this.writing,
     required this.scene,
     required this.scenes,
+    required this.hear,
     required this.correct,
     required this.turns,
     required this.findError,
@@ -27,6 +28,7 @@ class LocalCourse {
   final String writing; // how to write the language, in the chat's prompt
   final String scene; // the role-play's prompt, with {personnage} and {lieu}
   final Map<String, Scene> scenes; // the keys of Course.scenarios
+  final String hear; // the prompt that writes down what the learner says
   final String correct; // the correction's prompt
   final List<(String, String, String)> turns; // worked examples for it: sentence, correction, explanation
 
@@ -295,6 +297,9 @@ S'il pose une question, c'est toi qui sais : réponds-y, en inventant un prix, u
       opening: (hanzi: '請坐。你哪裡不舒服？', roman: 'Qǐng zuò. Nǐ nǎlǐ bù shūfú?', fr: 'Asseyez-vous. Où avez-vous mal ?'),
     ),
   },
+  hear:
+      'Transcribe the following speech segment in Taiwanese Mandarin into Traditional Chinese text. '
+      'Only output the transcription, with no newlines.',
   correct: '''
 Tu corriges les phrases d'un francophone qui apprend le mandarin de Taïwan (caractères traditionnels).
 Beaucoup de phrases sont déjà correctes : ne change rien à une phrase correcte, même si une autre tournure est possible.
@@ -377,6 +382,9 @@ S'il pose une question, c'est toi qui sais : réponds-y, en inventant un prix, u
       ),
     ),
   },
+  hear:
+      'Transcribe the following speech segment in Korean into Korean text. '
+      'Only output the transcription, with no newlines.',
   correct: '''
 Tu corriges les phrases d'un francophone qui apprend le coréen.
 Beaucoup de phrases sont déjà correctes : ne change rien à une phrase correcte. Tous les niveaux de politesse sont acceptés (-요, -다, familier).

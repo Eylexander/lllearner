@@ -1,13 +1,17 @@
 package com.eylexander.lllearner
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaDataSource
 import android.media.MediaPlayer
+import android.media.MediaRecorder
 import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
@@ -23,13 +27,16 @@ import kotlin.concurrent.thread
 // Bridge to the Claude app (see lib/coach.dart): opens Claude directly with a
 // prefilled message, and receives text shared back from Claude. Also opens the
 // text-to-speech settings, where the course language's voice is installed, sets the daily
-// reminder (Reminder.kt), picks the backup file to restore, and plays the voice packs' clips.
+// reminder (Reminder.kt), picks the backup file to restore, plays the voice packs' clips, and records
+// what the learner says.
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var pendingShare: String? = null
     private var picking: MethodChannel.Result? = null // waits for the file picker
     private var player: MediaPlayer? = null
     private var starting: MethodChannel.Result? = null // waits for the player to start
+    private var recorder: Recorder? = null
+    private var asking: MethodChannel.Result? = null // waits for the microphone's permission
 
     override fun onCreate(savedInstanceState: Bundle?) {
         pendingShare = sharedText(intent)
@@ -43,7 +50,17 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         endClip(true)
+        recorder?.stop()
         super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != MICROPHONE) return
+        val result = asking ?: return
+        asking = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) record(result)
+        else result.error("denied", null, null)
     }
 
     @Deprecated("Deprecated in Java")
@@ -92,6 +109,11 @@ class MainActivity : FlutterActivity() {
                 "stopClip" -> {
                     endClip(true)
                     result.success(null)
+                }
+                "record" -> record(result)
+                "stopRecording" -> {
+                    result.success(recorder?.stop())
+                    recorder = null
                 }
                 "setReminder" -> {
                     val on = call.argument<Boolean>("on")!!
@@ -190,6 +212,55 @@ class MainActivity : FlutterActivity() {
         player = null
     }
 
+    /** Answers once the microphone records, after asking for its permission if needed. */
+    private fun record(result: MethodChannel.Result) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            asking?.error("denied", null, null)
+            asking = result
+            return requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE)
+        }
+        recorder?.stop()
+        recorder = try { Recorder() } catch (e: RuntimeException) { null } // another app holds the microphone
+        if (recorder == null) result.error("unavailable", null, null) else result.success(null)
+    }
+
+    /** Records at once, in memory only: 16-bit mono PCM at 16 kHz, what the assistant hears (lib/local.dart). */
+    @SuppressLint("MissingPermission")
+    private class Recorder {
+        private val mic = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT, 2 * RATE, // a second
+        )
+        private val sound = java.io.ByteArrayOutputStream()
+        @Volatile private var on = true
+        private val reading: Thread
+
+        init {
+            try {
+                mic.startRecording()
+                check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            } catch (e: IllegalStateException) {
+                mic.release()
+                throw e
+            }
+            reading = thread {
+                val buffer = ByteArray(RATE / 5) // a tenth of a second
+                while (on && sound.size() < MAX_SECONDS * 2 * RATE) {
+                    val n = mic.read(buffer, 0, buffer.size)
+                    if (n <= 0) break
+                    sound.write(buffer, 0, n)
+                }
+                mic.release()
+            }
+        }
+
+        fun stop(): ByteArray {
+            on = false
+            reading.join()
+            return sound.toByteArray()
+        }
+    }
+
     private class Clip(private val data: ByteArray) : MediaDataSource() {
         override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
             if (position >= data.size) return -1
@@ -204,6 +275,9 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val PICK_FILE = 2
+        const val MICROPHONE = 3
+        const val RATE = 16000
+        const val MAX_SECONDS = 30 // lib/audio.dart stops before
         const val MAX_BACKUP = 32 * 1024 * 1024
     }
 

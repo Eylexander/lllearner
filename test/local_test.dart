@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lllearner/audio.dart';
 import 'package:lllearner/chat.dart';
@@ -241,6 +243,138 @@ void main() {
     expect(find.text('J’aime Taïwan.'), findsOneWidget);
     expect(find.textContaining('peut se tromper'), findsOneWidget); // once, not under each line
     expect(find.text('wǒ xǐhuān Táiwān.'), findsOneWidget);
+  });
+
+  test('a recording: a louder WAV with silence around, or nothing if nobody spoke', () {
+    Uint8List pcm(int samples, int level) =>
+        Int16List.fromList([for (var i = 0; i < samples; i++) i.isEven ? level : -level]).buffer.asUint8List();
+    final file = wav(pcm(16000, 1000))!;
+    final data = ByteData.sublistView(file);
+    expect(String.fromCharCodes(file.take(4)), 'RIFF');
+    expect(data.getUint32(4, Endian.little), file.length - 8);
+    expect(data.getUint32(24, Endian.little), 16000);
+    expect(data.getUint32(40, Endian.little), 64000); // two seconds: one said, half a second on each side
+    expect(file, hasLength(44 + 64000));
+    expect(
+      [
+        for (final i in [0, 7999, 8000, 8001, 24000]) data.getInt16(44 + 2 * i, Endian.little),
+      ],
+      [0, 0, 29000, -29000, 0],
+    );
+    expect(wav(pcm(16000, -32768)), isNotNull); // no overflow
+    expect(wav(pcm(16000, 40)), isNull);
+    expect(wav(pcm(1000, 5000)), isNull); // a double tap
+    expect(wav(Uint8List(0)), isNull);
+  });
+
+  group('speaking in a role-play', () {
+    late List<String> calls, said;
+    late List<List<Map<String, String>>> asked;
+    PlatformException? refused;
+    Uint8List? recorded;
+    late StreamController<String> heard;
+    setUp(() {
+      calls = [];
+      said = [];
+      asked = [];
+      refused = null;
+      heard = StreamController();
+      messages.setMockMethodCallHandler(android, (call) async {
+        calls.add(call.method);
+        if (call.method == 'record' && refused != null) throw refused!;
+        return call.method == 'stopRecording' ? Uint8List.fromList([1, 2]) : null;
+      });
+      messages.setMockMethodCallHandler(const MethodChannel('flutter_tts'), (call) async {
+        if (call.method == 'speak') said.add(call.arguments is Map ? '${call.arguments['text']}' : '${call.arguments}');
+        return 1;
+      });
+      addTearDown(() => messages.setMockMethodCallHandler(const MethodChannel('flutter_tts'), null));
+    });
+    Future<void> open(WidgetTester tester) => show(
+      tester,
+      () => ChatPage(
+        '(La scène commence.)',
+        ask: (messages) {
+          asked.add([...messages]);
+          return Stream.value('我喜歡台灣。\nJ’aime Taïwan.');
+        },
+        hear: (pcm) {
+          recorded = pcm;
+          return heard.stream;
+        },
+        local: true,
+        opening: store.course.local.scenes['Marché de nuit']!.opening,
+      ),
+    );
+    String field(WidgetTester tester) => tester.widget<TextField>(find.byType(TextField)).controller!.text;
+    Future<void> tap(WidgetTester tester, String tooltip) async {
+      await tester.tap(find.byTooltip(tooltip));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('is checked before it is sent, then the reply is read aloud', (tester) async {
+      await open(tester);
+      await tap(tester, 'Parler');
+      expect(calls, containsAllInOrder(['stopClip', 'record'])); // no voice in the recording
+      await tap(tester, 'Terminer');
+      expect(recorded, [1, 2]);
+      heard.add(' 我要\n這個。');
+      heard.close();
+      await tester.pumpAndSettle();
+      expect(field(tester), '我要 這個。');
+      expect(find.textContaining('Vérifiez votre phrase'), findsOneWidget);
+      expect(asked, isEmpty);
+      await tap(tester, 'Envoyer');
+      await tester.pumpAndSettle();
+      expect(asked.single.last['content'], '我要 這個。');
+      expect(said, ['我喜歡台灣。']); // without its French
+
+      await tester.enterText(find.byType(TextField), '你好');
+      await tap(tester, 'Envoyer');
+      await tester.pumpAndSettle();
+      expect(asked, hasLength(2));
+      expect(said, hasLength(1)); // written: silent
+    });
+
+    testWidgets('can be refused, stopped, and never goes on behind another app', (tester) async {
+      await open(tester);
+      refused = PlatformException(code: 'denied');
+      await tap(tester, 'Parler');
+      expect(find.textContaining('autorisez le micro'), findsOneWidget);
+      refused = null;
+
+      await tester.enterText(find.byType(TextField), '你好');
+      await tap(tester, 'Parler');
+      await tap(tester, 'Terminer');
+      await tap(tester, 'Arrêter');
+      expect(field(tester), '你好'); // nothing was lost
+      expect(heard.hasListener, isFalse);
+
+      heard = StreamController();
+      await tap(tester, 'Parler');
+      for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden]) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+      await tester.pump();
+      expect(calls.last, 'stopRecording');
+      for (final s in [AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+      heard.addError('Rien entendu');
+      await tester.pumpAndSettle();
+      expect(find.text('Rien entendu'), findsOneWidget);
+
+      heard = StreamController();
+      await tap(tester, 'Parler'); // at once: the message doesn't cover it
+      expect(calls.last, 'record');
+      await tester.pump(maxRecording);
+      expect(calls.last, 'stopRecording');
+      expect(find.byTooltip('Terminer'), findsNothing); // it stops by itself
+
+      await tester.pumpWidget(const SizedBox());
+      expect(heard.hasListener, isFalse);
+    });
   });
 
   testWidgets('a word’s explanation: under its card, with nothing more to ask', (tester) async {
