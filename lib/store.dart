@@ -180,6 +180,7 @@ class Store extends ChangeNotifier {
   bool reminder = false; // daily notification (Reminder.kt)
   int reminderAt = 19 * 60; // minutes after midnight
   String apiKey = ''; // Claude API key (console.anthropic.com), see setApiKey; empty = hand prompts to the Claude app
+  bool preferLocal = false; // with both an API key and a local model: the one that answers
   bool _keyInFile = false; // until then, the key stays in the state JSON of older versions
   String about = ''; // the learner's own words: why they learn, interests, level (sent to Claude)
   ThemeMode themeMode = ThemeMode.system;
@@ -251,6 +252,7 @@ class Store extends ChangeNotifier {
     reminderAt = j['reminderAt'] ?? 19 * 60;
     apiKey = j['apiKey'] ?? '';
     about = j['about'] ?? '';
+    preferLocal = j['preferLocal'] ?? false;
     themeMode = ThemeMode.values.asNameMap()[j['themeMode']] ?? ThemeMode.system;
     dynamicColor = j['dynamicColor'] ?? true;
     seed = j['seed'] ?? 0;
@@ -505,6 +507,14 @@ class Store extends ChangeNotifier {
         .toList();
   }
 
+  /// What to practise next: the words due or missed lately, the hardest first, then the next lesson's.
+  List<Word> practice([int n = 8]) => {
+    ...due.where((w) => w.weak),
+    ...mistakes.map(byKey).whereType<Word>().where((w) => w.lang == course.id),
+    ...due,
+    ...?nextLesson?.words.where((w) => w.isNew),
+  }.take(n).toList();
+
   /// Reviews coming up on each of the next [n] days (index 0 = later today).
   List<int> forecast([int n = 7]) {
     final now = DateTime.now();
@@ -726,6 +736,7 @@ class Store extends ChangeNotifier {
     'reminder': reminder,
     'reminderAt': reminderAt,
     'about': about,
+    'preferLocal': preferLocal,
     'themeMode': themeMode.name,
     'dynamicColor': dynamicColor,
     'seed': seed,

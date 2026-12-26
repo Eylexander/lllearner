@@ -40,6 +40,13 @@ dependencies:
   flutter_tts: ^4.2.5
   sqlite3: ^3.7.0
   crypto: ^3.0.7
+  llamadart: 0.37.0 # exact: its build hook picks the native engine
+
+# The assistant (lib/local.dart) reads .litertlm files only: no llama.cpp, no Vulkan.
+hooks:
+  user_defines:
+    llamadart:
+      llamadart_native_runtimes: [litert_lm]
 
 dev_dependencies:
   flutter_test:

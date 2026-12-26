@@ -337,6 +337,7 @@ void main() {
       ),
       home: const PacksPage(),
     );
+    packs = Packs([]);
     await tester.pumpWidget(app(const Key('empty')));
     expect(find.textContaining('Aucun paquet'), findsOneWidget);
 

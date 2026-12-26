@@ -10,7 +10,8 @@ import 'package:sqlite3/sqlite3.dart';
 import 'audio.dart' show android;
 
 /// voice: a SQLite file, clips(key TEXT PRIMARY KEY, ogg BLOB), key 'man:你好', mono Ogg Opus.
-enum PackKind { voice }
+/// model: the language model of the local assistant (local.dart), a .litertlm file.
+enum PackKind { voice, model }
 
 /// An optional file the learner can download. A new [version] is offered as an update.
 class Pack {
@@ -31,8 +32,36 @@ class Pack {
   final PackKind kind;
 }
 
-/// Empty until the voice files are published: then one entry per file, with its real size and hash.
-const catalog = <Pack>[];
+/// One entry per published file, with its real size and hash.
+const catalog = [
+  Pack(
+    id: 'assistant',
+    version: 1,
+    title: 'Assistant hors ligne',
+    description:
+        'Discutez avec un assistant qui fonctionne sur le téléphone, sans Internet ni compte. Plus lent que Claude, il '
+        'se trompe aussi plus souvent, surtout dans les corrections. Prévoyez 3,4 Go d’espace libre.',
+    // Pinned to a commit: the file behind this address can't change.
+    url:
+        'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/'
+        'c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm',
+    bytes: 2481831936,
+    sha256: '3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415',
+    credits: 'Gemma 4 E2B, Google, licence Apache 2.0',
+    kind: PackKind.model,
+  ),
+];
+
+/// Why a phone can't run a language model, or null. Below Android 9 the engine's library doesn't load.
+String? modelBlocked({required int api, required String abi, required int ram}) {
+  if (api < 28) return 'Indisponible sur ce téléphone : il faut Android 9 ou plus récent.';
+  if (abi != 'arm64-v8a' && abi != 'x86_64') {
+    return 'Indisponible sur ce téléphone : son processeur n’est pas compatible.';
+  }
+  // Phones sold with 6 GB report a little less.
+  if (ram < 5000000000) return 'Indisponible sur ce téléphone : il faut au moins 6 Go de mémoire vive.';
+  return null;
+}
 
 Packs packs = Packs(catalog); // replaced by tests
 
@@ -57,6 +86,20 @@ class Packs extends ChangeNotifier {
   final _voices = <String, Database>{};
   final _jobs = <String, _Job>{};
   final _errors = <String, String>{};
+  String? _modelBlocked = 'Indisponible sur ce téléphone.';
+
+  /// Why the pack isn't offered on this phone, if it isn't.
+  String? blocked(Pack p) => p.kind == PackKind.model ? _modelBlocked : null;
+
+  /// The installed language model's file.
+  String? get model {
+    for (final p in catalog) {
+      if (_installed[p.id] case final v? when p.kind == PackKind.model && _modelBlocked == null) {
+        return _file(p.id, v, 'pack').path;
+      }
+    }
+    return null;
+  }
 
   int? installed(Pack p) => _installed[p.id];
   String? error(Pack p) => _errors[p.id];
@@ -75,13 +118,18 @@ class Packs extends ChangeNotifier {
   /// show it. [dir] is for tests.
   Future<void> load({String? dir}) async {
     _dir = Directory('${dir ?? await android.invokeMethod<String>('noBackupDir')}/packs');
-    if (!_dir.existsSync()) return;
+    final device = await android.invokeMapMethod<String, Object?>('device');
+    if (device case {'api': final int api, 'abi': final String abi, 'ram': final int ram}) {
+      _modelBlocked = modelBlocked(api: api, abi: abi, ram: ram);
+    }
+    if (!_dir.existsSync()) return notifyListeners();
     for (final f in _dir.listSync().whereType<File>()) {
       final m = RegExp(r'^(.+)-(\d+)\.(part|pack)$').firstMatch(f.uri.pathSegments.last);
       final pack = catalog.where((p) => p.id == m?[1]).firstOrNull;
       final version = int.parse(m?[2] ?? '0');
       if (pack == null || (m![3] == 'part' && version != pack.version)) {
         f.deleteSync();
+        _deleteCache(f);
       } else if (m[3] == 'pack') {
         _use(pack, version);
       }
@@ -92,13 +140,21 @@ class Packs extends ChangeNotifier {
   /// Switches to this version, the newest, and removes the other one.
   void _use(Pack p, int version) {
     final old = _installed[p.id];
-    if (old != null && old > version) return _file(p.id, version, 'pack').deleteSync();
+    if (old != null && old > version) return _delete(p, version);
     _voices.remove(p.id)?.close();
     _installed[p.id] = version;
     if (p.kind == PackKind.voice) {
       _voices[p.id] = sqlite3.open(_file(p.id, version, 'pack').path, mode: OpenMode.readOnly);
     }
-    if (old != null && old != version) _file(p.id, old, 'pack').deleteSync();
+    if (old != null && old != version) _delete(p, old);
+  }
+
+  void _delete(Pack p, int version) => _deleteCache(_file(p.id, version, 'pack')..deleteSync());
+
+  /// What the model's engine keeps to load faster (local.dart).
+  void _deleteCache(File pack) {
+    final cache = Directory('${pack.path}.cache');
+    if (cache.existsSync()) cache.deleteSync(recursive: true);
   }
 
   /// The recording of a text ('man:你好'), if an installed voice pack has it.
@@ -117,7 +173,7 @@ class Packs extends ChangeNotifier {
   void delete(Pack p) {
     _voices.remove(p.id)?.close(); // first: deleting an open file frees no space
     final version = _installed.remove(p.id);
-    if (version != null) _file(p.id, version, 'pack').deleteSync();
+    if (version != null) _delete(p, version);
     notifyListeners();
   }
 
@@ -183,7 +239,8 @@ class Packs extends ChangeNotifier {
     if (have == p.bytes) return; // stopped during the check
     if (have > p.bytes) have = 0;
     final free = await android.invokeMethod<int>('freeBytes') ?? 0;
-    final missing = p.bytes - have + 50000000 - free; // a margin, for the app's own database
+    // A margin for the app's own database, and what the model's engine writes at its first use (788 MB for 2.5 GB).
+    final missing = p.bytes - have + 50000000 + (p.kind == PackKind.model ? p.bytes ~/ 3 : 0) - free;
     if (missing > 0) throw 'Espace insuffisant : libérez encore ${formatBytes(missing)}';
 
     Future<HttpClientResponse> get() async {
@@ -303,7 +360,7 @@ class _PackCard extends StatelessWidget {
     final size = formatBytes(pack.bytes);
     final installed = packs.installed(pack), error = packs.error(pack);
     final running = packs.running(pack), verifying = packs.verifying(pack);
-    final partial = packs.partial(pack);
+    final partial = packs.partial(pack), blocked = packs.blocked(pack);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -332,11 +389,12 @@ class _PackCard extends StatelessWidget {
                   child: Text(error, style: TextStyle(color: cs.error)),
                 ),
               ),
+            if (blocked != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(blocked)),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               children: [
-                if (!running && installed != pack.version)
+                if (!running && installed != pack.version && blocked == null)
                   FilledButton(
                     onPressed: () => packs.install(pack),
                     child: Text(

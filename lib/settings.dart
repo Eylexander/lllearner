@@ -111,7 +111,7 @@ class SettingsPage extends StatelessWidget {
               title: const Text('Clé API Claude'),
               subtitle: Text(
                 store.apiKey.isEmpty
-                    ? 'Aucune : les activités s’ouvrent dans l’app Claude'
+                    ? 'Aucune : l’assistant est l’app Claude, ou le paquet hors ligne s’il est installé'
                     : '…${store.apiKey.substring(store.apiKey.length - 4)} · l’assistant répond dans LLLearner',
               ),
               trailing: const Icon(Icons.chevron_right),
@@ -220,7 +220,7 @@ class SettingsPage extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.download_outlined),
               title: const Text('Paquets à télécharger'),
-              subtitle: const Text('Voix enregistrées, facultatives'),
+              subtitle: const Text('Contenus facultatifs, comme l’assistant hors ligne'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PacksPage())),
             ),

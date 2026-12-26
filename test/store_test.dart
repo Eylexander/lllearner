@@ -301,6 +301,7 @@ void main() {
         altered((j) => j['state']['seed'] = 99),
         altered((j) => j['state']['speechRate'] = 7),
         altered((j) => j['state']['newPerDay'] = 0),
+        altered((j) => j['state']['preferLocal'] = 'x'),
         altered(
           (j) => j['state']['voices'] = {
             'man': {'name': 'x'},
@@ -313,6 +314,8 @@ void main() {
       expect(() => Store.parseBackup([0xff, 0xfe, 0]), throwsA(contains('n’est pas une sauvegarde')));
       expect(() => Store.parseBackup(utf8.encode(altered((j) => j['version'] = 2))), throwsA(contains('plus récente')));
       Store.parseBackup(utf8.encode(altered((_) {}))); // the unaltered one passes
+      final old = altered((j) => j['state'].remove('preferLocal')); // from before the local assistant
+      expect(Store.parseBackup(utf8.encode(old)).state['preferLocal'], isFalse);
     });
 
     test('a failure while writing leaves everything as it was', () async {

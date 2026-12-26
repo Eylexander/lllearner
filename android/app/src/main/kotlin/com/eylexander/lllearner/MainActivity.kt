@@ -1,6 +1,7 @@
 package com.eylexander.lllearner
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -75,6 +76,17 @@ class MainActivity : FlutterActivity() {
                 // For the API key (lib/store.dart) and the packs (lib/packs.dart).
                 "noBackupDir" -> result.success(noBackupFilesDir.path)
                 "freeBytes" -> result.success(noBackupFilesDir.usableSpace)
+                // Whether the phone can run the local assistant (lib/packs.dart, lib/local.dart).
+                "device" -> {
+                    val memory = ActivityManager.MemoryInfo()
+                    getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+                    result.success(
+                        mapOf(
+                            "api" to Build.VERSION.SDK_INT, "abi" to Build.SUPPORTED_ABIS[0],
+                            "ram" to memory.totalMem, "free" to memory.availMem,
+                        )
+                    )
+                }
                 "pickFile" -> pickFile(result)
                 "playClip" -> playClip(call.argument("ogg")!!, call.argument<Double>("speed")!!.toFloat(), result)
                 "stopClip" -> {

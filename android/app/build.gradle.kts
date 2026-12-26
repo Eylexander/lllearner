@@ -48,6 +48,8 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // The assistant runs on the CPU (lib/local.dart): its engine opens this one for the GPU only.
+            excludes += "**/libwebgpu_dawn.so"
         }
     }
 

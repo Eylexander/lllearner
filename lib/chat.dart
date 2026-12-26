@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -59,10 +60,17 @@ Future<String> callClaude(List<Map<String, String>> messages) async {
   }
 }
 
-/// A conversation with Claude in the app; the words of each reply are imported as they come.
+Stream<String> _askClaude(List<Map<String, String>> messages) => Stream.fromFuture(callClaude(messages));
+
+/// A conversation with the assistant in the app; the words of each reply are imported as they come.
 class ChatPage extends StatefulWidget {
-  const ChatPage(this.prompt, {super.key});
+  const ChatPage(this.prompt, {this.ask = _askClaude, this.close, this.local = false, super.key});
   final String prompt;
+
+  /// The next reply, whole or piece by piece; its errors are user-facing messages.
+  final Stream<String> Function(List<Map<String, String>> messages) ask;
+  final VoidCallback? close; // called when the page closes
+  final bool local; // a local model answers (local.dart)
 
   @override
   State<ChatPage> createState() => _ChatPageState();
@@ -74,7 +82,8 @@ class _ChatPageState extends State<ChatPage> {
   ];
   final input = TextEditingController();
   final scroll = ScrollController();
-  bool busy = false;
+  StreamSubscription<String>? reply; // while the assistant answers
+  String? text; // what it wrote so far, null until its first piece
   String? error;
 
   @override
@@ -85,31 +94,55 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    reply?.cancel();
+    widget.close?.call();
     input.dispose();
     scroll.dispose();
     super.dispose();
   }
 
-  Future<void> _send() async {
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      final text = await callClaude(msgs);
-      if (!mounted) return;
-      setState(() => msgs.add({'role': 'assistant', 'content': text}));
-      final imported = _import(text);
-      if (imported != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(imported)));
-    } catch (e) {
-      if (mounted) setState(() => error = e is String ? e : 'Une erreur est survenue : réessayez');
-    }
-    if (!mounted) return;
-    setState(() => busy = false);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (scroll.hasClients) {
-        scroll.animateTo(scroll.position.maxScrollExtent, duration: Durations.medium2, curve: Curves.easeOut);
+  void _send() {
+    _show(() => error = null);
+    reply = widget
+        .ask(msgs)
+        .listen(
+          (piece) => _show(() => text = (text ?? '') + piece),
+          onError: (e) {
+            text = null; // asked again as a whole
+            _end(e is String ? e : 'Une erreur est survenue : réessayez');
+          },
+          onDone: () => _end('L’assistant n’a rien répondu'),
+          cancelOnError: true,
+        );
+  }
+
+  void _stop() {
+    reply?.cancel();
+    _end('Réponse arrêtée');
+  }
+
+  /// Keeps what was written; [failure] is shown if nothing was.
+  void _end(String failure) {
+    final content = text?.trim() ?? '';
+    _show(() {
+      reply = text = null;
+      if (content.isEmpty) {
+        error = failure;
+      } else {
+        msgs.add({'role': 'assistant', 'content': content});
       }
+    });
+    final imported = _import(content);
+    if (imported != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(imported)));
+  }
+
+  /// Follows the conversation as it grows, unless the learner scrolled up to read.
+  void _show(VoidCallback change) {
+    final follow = !scroll.hasClients || scroll.position.extentAfter < 80;
+    setState(change);
+    if (!follow) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (scroll.hasClients) scroll.jumpTo(scroll.position.maxScrollExtent);
     });
   }
 
@@ -124,7 +157,7 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   void _reply() {
-    if (busy || input.text.trim().isEmpty) return;
+    if (reply != null || input.text.trim().isEmpty) return;
     msgs.add({'role': 'user', 'content': input.text.trim()});
     input.clear();
     _send();
@@ -133,6 +166,7 @@ class _ChatPageState extends State<ChatPage> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
     return Scaffold(
       appBar: AppBar(title: const Text('Assistant')),
       body: Column(
@@ -143,21 +177,54 @@ class _ChatPageState extends State<ChatPage> {
               padding: const EdgeInsets.all(16),
               children: [
                 // msgs[0] is the long generated prompt: not shown.
-                for (final m in msgs.skip(1))
+                for (final m in [
+                  ...msgs.skip(1),
+                  if (text case final t? when t.isNotEmpty) {'role': 'assistant', 'content': t},
+                ])
                   Align(
                     alignment: m['role'] == 'user' ? Alignment.centerRight : Alignment.centerLeft,
                     child: Card(
                       color: m['role'] == 'user' ? cs.primaryContainer : null,
                       child: Padding(
                         padding: const EdgeInsets.all(14),
-                        child: SelectableText(m['content']!, style: script(16)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SelectableText(m['content']!, style: script(16)),
+                            if (widget.local && m['role'] == 'assistant')
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Text(
+                                  'Assistant local : il peut se tromper, surtout dans les corrections.',
+                                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                if (busy)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: CircularProgressIndicator()),
+                if (reply != null && (text ?? '').isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      children: [
+                        const CircularProgressIndicator(),
+                        if (widget.local)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 16),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                text == null
+                                    ? 'Chargement de l’assistant : jusqu’à une minute la première fois…'
+                                    : 'L’assistant réfléchit…',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 if (error != null)
                   ListTile(
@@ -183,7 +250,9 @@ class _ChatPageState extends State<ChatPage> {
                       onSubmitted: (_) => _reply(),
                     ),
                   ),
-                  IconButton(tooltip: 'Envoyer', onPressed: _reply, icon: const Icon(Icons.send)),
+                  reply == null
+                      ? IconButton(tooltip: 'Envoyer', onPressed: _reply, icon: const Icon(Icons.send))
+                      : IconButton(tooltip: 'Arrêter', onPressed: _stop, icon: const Icon(Icons.stop_circle_outlined)),
                 ],
               ),
             ),

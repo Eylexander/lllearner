@@ -3,9 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'chat.dart';
+import 'local.dart';
+import 'packs.dart';
 import 'store.dart';
 
-// Two ways to reach Claude. With an API key (settings), `ChatPage` talks to the Messages
+// A local model (local.dart) answers in `ChatPage` too, offline, if its pack is installed. Otherwise,
+// two ways to reach Claude. With an API key (settings), `ChatPage` talks to the Messages
 // API in the app and imports the words of each reply itself. Without one, `openClaude`
 // (MainActivity.kt) opens the Claude app with a prefilled prompt, and replies come back
 // through the Android share menu ("sharedText") or by pasting, then `importDeck`.
@@ -45,11 +48,29 @@ ${store.about.trim().isEmpty ? '' : '- À propos de moi (adapte tes exemples, th
 - Erreurs récurrentes notées lors de nos séances : ${store.patterns.isEmpty ? 'aucune pour l’instant' : store.patterns.join(' ; ')}.''';
 }
 
-/// Opens the assistant with [task] after the learner profile: in the app with an API key,
-/// else in the Claude app.
+enum Assistant { claudeApp, claudeApi, local }
+
+/// The one that answers: with both an API key and a local model, the learner's choice.
+Assistant get assistant {
+  final api = store.apiKey.isNotEmpty;
+  if (packs.model != null && (!api || store.preferLocal)) return Assistant.local;
+  return api ? Assistant.claudeApi : Assistant.claudeApp;
+}
+
+/// Opens the assistant with [task] and the learner's profile: in the app with a local model or an
+/// API key, else in the Claude app.
 Future<void> askAssistant(String task) async {
+  if (assistant == Assistant.local) {
+    final model = LocalModel(packs.model!);
+    navigator.currentState?.push(
+      MaterialPageRoute(
+        builder: (_) => ChatPage(task, ask: model.ask, close: model.close, local: true),
+      ),
+    );
+    return;
+  }
   final prompt = '${_profile()}\n\n$_rules\n\n$task';
-  if (store.apiKey.isNotEmpty) {
+  if (assistant == Assistant.claudeApi) {
     navigator.currentState?.push(MaterialPageRoute(builder: (_) => ChatPage(prompt)));
     return;
   }
@@ -73,9 +94,22 @@ class CoachTab extends StatefulWidget {
 class _CoachTabState extends State<CoachTab> {
   final sentence = TextEditingController();
   final deck = TextEditingController();
+  String? model = packs.model;
+
+  @override
+  void initState() {
+    super.initState();
+    packs.addListener(_packsChanged);
+  }
+
+  /// Rebuilds when a model is installed or deleted, not at each piece of a download.
+  void _packsChanged() {
+    if (packs.model != model) setState(() => model = packs.model);
+  }
 
   @override
   void dispose() {
+    packs.removeListener(_packsChanged);
     sentence.dispose();
     deck.dispose();
     super.dispose();
@@ -104,17 +138,32 @@ class _CoachTabState extends State<CoachTab> {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Text(
-            store.apiKey.isEmpty
-                ? 'Choisissez une activité : l’assistant s’ouvre avec un message prêt, qui contient votre profil (mots '
-                      'difficiles, erreurs récentes). Pour récupérer de nouveaux mots, partagez ensuite la réponse de '
-                      'l’assistant vers LLLearner. Avec une clé API Claude (réglages), tout se passe dans l’app.'
-                : 'Choisissez une activité : l’assistant répond ici, à partir de votre profil (ce que vous écrivez ci-dessous, '
-                      'mots difficiles, erreurs récentes). Les nouveaux mots qu’il propose deviennent vos prochaines leçons.',
-            style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
-          ),
+          child: Text(switch (assistant) {
+            Assistant.claudeApp =>
+              'Choisissez une activité : l’assistant s’ouvre avec un message prêt, qui contient votre profil (mots '
+                  'difficiles, erreurs récentes). Pour récupérer de nouveaux mots, partagez ensuite la réponse de '
+                  'l’assistant vers LLLearner. Avec une clé API Claude ou l’assistant hors ligne (réglages), tout se '
+                  'passe dans l’app.',
+            Assistant.claudeApi =>
+              'Choisissez une activité : l’assistant répond ici, à partir de votre profil (ce que vous écrivez ci-dessous, '
+                  'mots difficiles, erreurs récentes). Les nouveaux mots qu’il propose deviennent vos prochaines leçons.',
+            Assistant.local =>
+              'Choisissez une activité : l’assistant répond ici, sans Internet, à partir de votre profil (ce que vous '
+                  'écrivez ci-dessous, mots à réviser). Il peut se tromper, surtout dans les corrections.',
+          }, style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
         ),
         const SizedBox(height: 16),
+        if (model != null && store.apiKey.isNotEmpty) ...[
+          SegmentedButton(
+            segments: const [
+              ButtonSegment(value: false, label: Text('Claude')),
+              ButtonSegment(value: true, label: Text('Hors ligne')),
+            ],
+            selected: {store.preferLocal},
+            onSelectionChanged: (s) => store.set(() => store.preferLocal = s.single),
+          ),
+          const SizedBox(height: 16),
+        ],
         TextFormField(
           initialValue: store.about,
           minLines: 2,
@@ -350,7 +399,7 @@ class _Action extends StatelessWidget {
           ),
           title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: Text(subtitle),
-          trailing: Icon(store.apiKey.isEmpty ? Icons.open_in_new : Icons.chevron_right),
+          trailing: Icon(assistant == Assistant.claudeApp ? Icons.open_in_new : Icons.chevron_right),
         ),
       ),
     );
