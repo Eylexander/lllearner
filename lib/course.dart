@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'course_local.dart';
+
 /// A course: one language taught to a French speaker. Its words are the deck of
 /// assets/dict.db whose `lang` is [id] (built by tool/build_words.py), and its
 /// progress rows are keyed '[id]:hanzi'. Adding a language = a deck + an entry in
@@ -27,6 +29,7 @@ class Course {
     required this.greetings,
     required this.scenarios,
     required this.sentenceHint,
+    required this.local,
     this.tips = const [],
   });
 
@@ -57,6 +60,7 @@ class Course {
   /// Role-play situations for Claude: label → where the conversation happens.
   final Map<String, String> scenarios;
   final String sentenceHint; // example for "correct my sentence"
+  final LocalCourse local; // prompts, scenes and corrections of the local assistant (same labels as [scenarios])
 
   /// Shown before the first lesson's words: how the language works.
   final List<Tip> tips;
@@ -111,6 +115,7 @@ const courses = [
       'Médecin': 'chez le médecin (j’explique ce qui ne va pas)',
     },
     sentenceHint: '我想喝珍珠奶茶 / wǒ xiǎng hē zhēnzhū nǎichá',
+    local: manLocal,
     tips: [
       Tip(
         'Les quatre tons',
@@ -163,6 +168,7 @@ const courses = [
       'Médecin': 'chez le médecin (j’explique ce qui ne va pas)',
     },
     sentenceHint: '저는 커피를 좋아해요 / jeoneun keopireul joahaeyo',
+    local: korLocal,
     tips: [
       Tip(
         'Le hangeul',

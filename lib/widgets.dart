@@ -536,9 +536,9 @@ class _ExampleTileState extends State<ExampleTile> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (store.pron != Pron.zhuyin || !store.course.hasZhuyin)
+                          if (e.roman.isNotEmpty && (store.pron != Pron.zhuyin || !store.course.hasZhuyin))
                             Text(e.roman, style: tt.bodyMedium?.copyWith(color: cs.primary)),
-                          Text(e.fr, style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+                          if (e.fr.isNotEmpty) Text(e.fr, style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
                         ],
                       ),
                     ),

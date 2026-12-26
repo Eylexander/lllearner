@@ -315,7 +315,7 @@ void main() {
       expect(() => Store.parseBackup(utf8.encode(altered((j) => j['version'] = 2))), throwsA(contains('plus récente')));
       Store.parseBackup(utf8.encode(altered((_) {}))); // the unaltered one passes
       final old = altered((j) => j['state'].remove('preferLocal')); // from before the local assistant
-      expect(Store.parseBackup(utf8.encode(old)).state['preferLocal'], isFalse);
+      expect(Store.parseBackup(utf8.encode(old)).state['preferLocal'], isNull);
     });
 
     test('a failure while writing leaves everything as it was', () async {

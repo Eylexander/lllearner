@@ -4,7 +4,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'local.dart' show sceneLine;
 import 'store.dart';
+import 'widgets.dart';
 
 /// The text of a Messages API response; throws a user-facing message on errors and refusals.
 String replyText(int status, Map body) {
@@ -62,10 +64,21 @@ Future<String> callClaude(List<Map<String, String>> messages) async {
 
 Stream<String> _askClaude(List<Map<String, String>> messages) => Stream.fromFuture(callClaude(messages));
 
-/// A conversation with the assistant in the app; the words of each reply are imported as they come.
+/// A conversation with the assistant in the app; the words of each of Claude's replies are imported as they
+/// come, never those of a local model.
 class ChatPage extends StatefulWidget {
-  const ChatPage(this.prompt, {this.ask = _askClaude, this.close, this.local = false, super.key});
+  const ChatPage(
+    this.prompt, {
+    this.ask = _askClaude,
+    this.close,
+    this.local = false,
+    this.opening,
+    this.header,
+    super.key,
+  });
   final String prompt;
+  final Example? opening; // of a local role-play: the first reply; the next ones are read by [sceneLine]
+  final Widget? header; // what the only answer is about, shown above it: nothing more can be asked
 
   /// The next reply, whole or piece by piece; its errors are user-facing messages.
   final Stream<String> Function(List<Map<String, String>> messages) ask;
@@ -79,6 +92,7 @@ class ChatPage extends StatefulWidget {
 class _ChatPageState extends State<ChatPage> {
   late final msgs = [
     {'role': 'user', 'content': widget.prompt},
+    if (widget.opening case final o?) {'role': 'assistant', 'content': '${o.hanzi}\n${o.fr}'},
   ];
   final input = TextEditingController();
   final scroll = ScrollController();
@@ -89,7 +103,7 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
-    _send();
+    if (widget.opening == null) _send();
   }
 
   @override
@@ -132,6 +146,7 @@ class _ChatPageState extends State<ChatPage> {
         msgs.add({'role': 'assistant', 'content': content});
       }
     });
+    if (widget.local) return;
     final imported = _import(content);
     if (imported != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(imported)));
   }
@@ -176,11 +191,12 @@ class _ChatPageState extends State<ChatPage> {
               controller: scroll,
               padding: const EdgeInsets.all(16),
               children: [
+                ?widget.header,
                 // msgs[0] is the long generated prompt: not shown.
-                for (final m in [
+                for (final (i, m) in [
                   ...msgs.skip(1),
                   if (text case final t? when t.isNotEmpty) {'role': 'assistant', 'content': t},
-                ])
+                ].indexed)
                   Align(
                     alignment: m['role'] == 'user' ? Alignment.centerRight : Alignment.centerLeft,
                     child: Card(
@@ -190,12 +206,16 @@ class _ChatPageState extends State<ChatPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            SelectableText(m['content']!, style: script(16)),
+                            widget.opening != null && m['role'] == 'assistant'
+                                ? ExampleTile(
+                                    i == 0 ? widget.opening! : sceneLine(m['content']!, done: i < msgs.length - 1),
+                                  )
+                                : SelectableText(m['content']!, style: script(16)),
                             if (widget.local && m['role'] == 'assistant')
                               Padding(
                                 padding: const EdgeInsets.only(top: 8),
                                 child: Text(
-                                  'Assistant local : il peut se tromper, surtout dans les corrections.',
+                                  'Assistant local : il peut se tromper.',
                                   style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                                 ),
                               ),
@@ -235,28 +255,33 @@ class _ChatPageState extends State<ChatPage> {
               ],
             ),
           ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: input,
-                      minLines: 1,
-                      maxLines: 4,
-                      style: script(16),
-                      decoration: const InputDecoration(hintText: 'Votre réponse', border: OutlineInputBorder()),
-                      onSubmitted: (_) => _reply(),
+          if (widget.header == null)
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: input,
+                        minLines: 1,
+                        maxLines: 4,
+                        style: script(16),
+                        decoration: const InputDecoration(hintText: 'Votre réponse', border: OutlineInputBorder()),
+                        onSubmitted: (_) => _reply(),
+                      ),
                     ),
-                  ),
-                  reply == null
-                      ? IconButton(tooltip: 'Envoyer', onPressed: _reply, icon: const Icon(Icons.send))
-                      : IconButton(tooltip: 'Arrêter', onPressed: _stop, icon: const Icon(Icons.stop_circle_outlined)),
-                ],
+                    reply == null
+                        ? IconButton(tooltip: 'Envoyer', onPressed: _reply, icon: const Icon(Icons.send))
+                        : IconButton(
+                            tooltip: 'Arrêter',
+                            onPressed: _stop,
+                            icon: const Icon(Icons.stop_circle_outlined),
+                          ),
+                  ],
+                ),
               ),
             ),
-          ),
         ],
       ),
     );

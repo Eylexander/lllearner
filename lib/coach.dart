@@ -3,6 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'chat.dart';
+import 'correction.dart';
+import 'course_local.dart';
+import 'fiche.dart';
 import 'local.dart';
 import 'packs.dart';
 import 'store.dart';
@@ -50,27 +53,45 @@ ${store.about.trim().isEmpty ? '' : '- À propos de moi (adapte tes exemples, th
 
 enum Assistant { claudeApp, claudeApi, local }
 
-/// The one that answers: with both an API key and a local model, the learner's choice.
-Assistant get assistant {
-  final api = store.apiKey.isNotEmpty;
-  if (packs.model != null && (!api || store.preferLocal)) return Assistant.local;
-  return api ? Assistant.claudeApi : Assistant.claudeApp;
+Assistant get _claude => store.apiKey.isEmpty ? Assistant.claudeApp : Assistant.claudeApi;
+
+/// The one that answers: with a local model, the learner's choice, or the model until they choose if
+/// there's no API key.
+Assistant get assistant =>
+    packs.model != null && (store.preferLocal ?? store.apiKey.isEmpty) ? Assistant.local : _claude;
+
+/// Opens a page that uses the local model.
+void _openLocal(Widget Function(LocalModel model) page) {
+  final model = LocalModel(packs.model!);
+  navigator.currentState?.push(MaterialPageRoute(builder: (_) => page(model)));
 }
 
-/// Opens the assistant with [task] and the learner's profile: in the app with a local model or an
-/// API key, else in the Claude app.
-Future<void> askAssistant(String task) async {
-  if (assistant == Assistant.local) {
-    final model = LocalModel(packs.model!);
-    navigator.currentState?.push(
-      MaterialPageRoute(
-        builder: (_) => ChatPage(task, ask: model.ask, close: model.close, local: true),
-      ),
-    );
-    return;
-  }
+/// The local model's explanation of a word, under what the dictionary says of it.
+void explainWord(Word w) => _openLocal(
+  (model) => ChatPage(
+    '', // explain() asks
+    ask: (_) => model.explain(w),
+    close: model.close,
+    local: true,
+    header: WordCard(w),
+  ),
+);
+
+/// A role-play with the local model, from a fixed first line.
+void playScene(Scene scene) => _openLocal(
+  (model) => ChatPage(
+    '(La scène commence.)',
+    ask: (messages) => model.play(scene, messages),
+    close: model.close,
+    local: true,
+    opening: scene.opening,
+  ),
+);
+
+/// Opens Claude with [task] and the learner's profile: in the app with an API key, else in the Claude app.
+Future<void> askClaude(String task) async {
   final prompt = '${_profile()}\n\n$_rules\n\n$task';
-  if (assistant == Assistant.claudeApi) {
+  if (_claude == Assistant.claudeApi) {
     navigator.currentState?.push(MaterialPageRoute(builder: (_) => ChatPage(prompt)));
     return;
   }
@@ -132,6 +153,53 @@ class _CoachTabState extends State<CoachTab> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final c = store.course;
+    final local = assistant == Assistant.local;
+    final forClaude = [
+      _Action(
+        icon: Icons.auto_stories,
+        title: 'Leçon sur mesure',
+        subtitle: 'Vos mots difficiles en contexte, et 8 nouveaux mots à importer',
+        onTap: () => askClaude(
+          'Crée-moi une leçon de 15 minutes adaptée à ce profil : réutilise mes mots difficiles dans des phrases, '
+          'introduis 8 nouveaux mots utiles au quotidien, puis un court dialogue avec ${c.romanization} et '
+          'traduction, et enfin 3 petits exercices. $_deckFormat',
+        ),
+      ),
+      _Action(
+        icon: Icons.psychology,
+        title: 'Expliquer mes erreurs',
+        subtitle: 'Moyens mnémotechniques, pièges de ${c.hasTones ? 'tons' : 'prononciation'}, exemples',
+        onTap: () => askClaude(
+          'Explique-moi mes erreurs récentes et mes mots difficiles : pour chacun, un moyen mnémotechnique'
+          '${c.hasCharacters ? ' (décomposition des caractères)' : ''}, le piège de prononciation'
+          '${c.hasTones ? ' ou de ton' : ''}, et 2 phrases d’exemple. '
+          'Termine par un mini-quiz de 5 questions.',
+        ),
+      ),
+      _Action(
+        icon: Icons.fitness_center,
+        title: 'Entraînement ciblé',
+        subtitle: 'Exercices un par un sur vos erreurs récurrentes, notés sur 10',
+        onTap: () => askClaude(
+          'Fais-moi une séance d’entraînement de 15 minutes sur mes erreurs récurrentes (à défaut, sur mes mots '
+          'difficiles) : un échauffement facile, deux séries d’exercices ciblés sur les erreurs les plus fréquentes '
+          '(traduction du français, phrase à corriger, phrase à compléter, ${c.hasTones ? 'tons, ' : ''}en variant), '
+          'puis une tâche d’intégration : écrire 2 ou 3 phrases sur ma vie qui les mobilisent. Adapte la difficulté : '
+          'plus dur si je réussis, plus simple après deux échecs. À la fin, fais le bilan : quelles erreurs je '
+          'maîtrise maintenant, lesquelles restent à travailler.',
+        ),
+      ),
+      _Action(
+        icon: Icons.menu_book,
+        title: 'Petite histoire',
+        subtitle: 'Un court texte avec uniquement les mots que je connais',
+        onTap: () => askClaude(
+          'Écris une très courte histoire (6 à 8 phrases) en utilisant presque uniquement mes derniers mots '
+          'appris et des mots plus simples. Donne chaque phrase en ${c.writing}, puis en ${c.romanization}, puis '
+          'en français, et pose-moi 3 questions de compréhension à la fin.',
+        ),
+      ),
+    ];
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
@@ -148,18 +216,18 @@ class _CoachTabState extends State<CoachTab> {
               'Choisissez une activité : l’assistant répond ici, à partir de votre profil (ce que vous écrivez ci-dessous, '
                   'mots difficiles, erreurs récentes). Les nouveaux mots qu’il propose deviennent vos prochaines leçons.',
             Assistant.local =>
-              'Choisissez une activité : l’assistant répond ici, sans Internet, à partir de votre profil (ce que vous '
-                  'écrivez ci-dessous, mots à réviser). Il peut se tromper, surtout dans les corrections.',
+              'Choisissez une activité : l’assistant répond ici, sans Internet. Il est moins sûr que Claude : il fait la '
+                  'conversation, repère les fautes les plus fréquentes et explique un mot depuis sa fiche.',
           }, style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
         ),
         const SizedBox(height: 16),
-        if (model != null && store.apiKey.isNotEmpty) ...[
+        if (model != null) ...[
           SegmentedButton(
             segments: const [
               ButtonSegment(value: false, label: Text('Claude')),
               ButtonSegment(value: true, label: Text('Hors ligne')),
             ],
-            selected: {store.preferLocal},
+            selected: {local},
             onSelectionChanged: (s) => store.set(() => store.preferLocal = s.single),
           ),
           const SizedBox(height: 16),
@@ -203,50 +271,7 @@ class _CoachTabState extends State<CoachTab> {
           ),
           const SizedBox(height: 12),
         ],
-        _Action(
-          icon: Icons.auto_stories,
-          title: 'Leçon sur mesure',
-          subtitle: 'Vos mots difficiles en contexte, et 8 nouveaux mots à importer',
-          onTap: () => askAssistant(
-            'Crée-moi une leçon de 15 minutes adaptée à ce profil : réutilise mes mots difficiles dans des phrases, '
-            'introduis 8 nouveaux mots utiles au quotidien, puis un court dialogue avec ${c.romanization} et '
-            'traduction, et enfin 3 petits exercices. $_deckFormat',
-          ),
-        ),
-        _Action(
-          icon: Icons.psychology,
-          title: 'Expliquer mes erreurs',
-          subtitle: 'Moyens mnémotechniques, pièges de ${c.hasTones ? 'tons' : 'prononciation'}, exemples',
-          onTap: () => askAssistant(
-            'Explique-moi mes erreurs récentes et mes mots difficiles : pour chacun, un moyen mnémotechnique'
-            '${c.hasCharacters ? ' (décomposition des caractères)' : ''}, le piège de prononciation'
-            '${c.hasTones ? ' ou de ton' : ''}, et 2 phrases d’exemple. '
-            'Termine par un mini-quiz de 5 questions.',
-          ),
-        ),
-        _Action(
-          icon: Icons.fitness_center,
-          title: 'Entraînement ciblé',
-          subtitle: 'Exercices un par un sur vos erreurs récurrentes, notés sur 10',
-          onTap: () => askAssistant(
-            'Fais-moi une séance d’entraînement de 15 minutes sur mes erreurs récurrentes (à défaut, sur mes mots '
-            'difficiles) : un échauffement facile, deux séries d’exercices ciblés sur les erreurs les plus fréquentes '
-            '(traduction du français, phrase à corriger, phrase à compléter, ${c.hasTones ? 'tons, ' : ''}en variant), '
-            'puis une tâche d’intégration : écrire 2 ou 3 phrases sur ma vie qui les mobilisent. Adapte la difficulté : '
-            'plus dur si je réussis, plus simple après deux échecs. À la fin, fais le bilan : quelles erreurs je '
-            'maîtrise maintenant, lesquelles restent à travailler.',
-          ),
-        ),
-        _Action(
-          icon: Icons.menu_book,
-          title: 'Petite histoire',
-          subtitle: 'Un court texte avec uniquement les mots que je connais',
-          onTap: () => askAssistant(
-            'Écris une très courte histoire (6 à 8 phrases) en utilisant presque uniquement mes derniers mots '
-            'appris et des mots plus simples. Donne chaque phrase en ${c.writing}, puis en ${c.romanization}, puis '
-            'en français, et pose-moi 3 questions de compréhension à la fin.',
-          ),
-        ),
+        if (!local) ...forClaude,
         const SizedBox(height: 4),
         Card(
           child: Padding(
@@ -262,7 +287,12 @@ class _CoachTabState extends State<CoachTab> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text('Jeu de rôle avec corrections à chaque réplique', style: tt.bodySmall),
+                Text(
+                  local
+                      ? 'Jeu de rôle, sans corrections : pour elles, voyez « Corriger ma phrase »'
+                      : 'Jeu de rôle avec corrections à chaque réplique',
+                  style: tt.bodySmall,
+                ),
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
@@ -271,14 +301,16 @@ class _CoachTabState extends State<CoachTab> {
                     for (final MapEntry(key: label, value: where) in c.scenarios.entries)
                       ActionChip(
                         label: Text(label),
-                        onPressed: () => askAssistant(
-                          'Jouons une conversation $where. Tu joues mon interlocuteur, moi l’apprenant. Règles : une '
-                          'seule réplique à la fois, simple et adaptée à mon niveau (réutilise mes mots), avec '
-                          '${c.romanization} et la traduction française entre parenthèses. Après chacune de mes '
-                          'réponses, corrige brièvement mes erreurs (${c.hasTones ? 'tons, ' : ''}grammaire, tournure '
-                          'plus naturelle) avant '
-                          'de continuer. Commence !',
-                        ),
+                        onPressed: () => local
+                            ? playScene(c.local.scenes[label]!)
+                            : askClaude(
+                                'Jouons une conversation $where. Tu joues mon interlocuteur, moi l’apprenant. Règles : une '
+                                'seule réplique à la fois, simple et adaptée à mon niveau (réutilise mes mots), avec '
+                                '${c.romanization} et la traduction française entre parenthèses. Après chacune de mes '
+                                'réponses, corrige brièvement mes erreurs (${c.hasTones ? 'tons, ' : ''}grammaire, tournure '
+                                'plus naturelle) avant '
+                                'de continuer. Commence !',
+                              ),
                       ),
                   ],
                 ),
@@ -310,7 +342,8 @@ class _CoachTabState extends State<CoachTab> {
                 FilledButton.tonalIcon(
                   onPressed: () {
                     if (sentence.text.trim().isEmpty) return;
-                    askAssistant(
+                    if (local) return _openLocal((m) => CorrectionPage(sentence.text, fix: m.correct, close: m.close));
+                    askClaude(
                       'Corrige cette phrase que j’ai écrite (${c.writing} et/ou ${c.romanization}) : '
                       '« ${sentence.text.trim()} ». Explique les erreurs en français (${c.hasTones ? 'tons, ' : ''}'
                       'grammaire, mot plus naturel ${c.region}), donne la version la plus naturelle '
@@ -326,6 +359,16 @@ class _CoachTabState extends State<CoachTab> {
           ),
         ),
         const SizedBox(height: 12),
+        if (local) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+            child: Text(
+              'L’assistant hors ligne n’est pas assez fiable pour les activités suivantes : elles s’ouvrent dans Claude.',
+              style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          ),
+          ...forClaude,
+        ],
         Card(
           color: cs.secondaryContainer,
           child: Padding(
@@ -399,7 +442,7 @@ class _Action extends StatelessWidget {
           ),
           title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: Text(subtitle),
-          trailing: Icon(assistant == Assistant.claudeApp ? Icons.open_in_new : Icons.chevron_right),
+          trailing: Icon(_claude == Assistant.claudeApp ? Icons.open_in_new : Icons.chevron_right),
         ),
       ),
     );

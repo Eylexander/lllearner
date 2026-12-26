@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'audio.dart';
 import 'characters.dart';
+import 'coach.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -85,6 +86,15 @@ void showWordSheet(BuildContext context, Word w) {
                   ),
                 ),
               ],
+              if (assistant == Assistant.local)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => explainWord(w),
+                    icon: const Icon(Icons.auto_awesome_outlined),
+                    label: const Text('Expliquer ce mot'),
+                  ),
+                ),
               if (store.course.hasCharacters) ...[
                 const SizedBox(height: 16),
                 Text('Caractères', style: tt.titleSmall?.copyWith(color: cs.onSurfaceVariant)),

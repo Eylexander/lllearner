@@ -46,50 +46,22 @@ class LessonFiche extends StatelessWidget {
             ),
           ),
           for (final w in lesson.words)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 12, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Hanzi(w.hanzi, w.roman, size: 40, weight: FontWeight.w600),
-                              Pronunciation(w, size: 18, align: TextAlign.start),
-                            ],
-                          ),
-                        ),
-                        IconButton.filledTonal(
-                          tooltip: 'Écouter',
-                          onPressed: () => play(w),
-                          icon: const Icon(Icons.volume_up_rounded),
-                        ),
-                        IconButton(
-                          tooltip: 'Écouter lentement',
-                          onPressed: () => play(w, slow: true),
-                          icon: const Icon(Icons.slow_motion_video),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(w.fr, style: tt.titleMedium),
-                    const SizedBox(height: 8),
-                    CharacterBreakdown(w),
-                    for (final e in store.examples(w)) ExampleTile(e, highlight: w.hanzi),
-                  ],
-                ),
-              ),
+            WordCard(
+              w,
+              footer: assistant == Assistant.local
+                  ? TextButton.icon(
+                      onPressed: () => explainWord(w),
+                      icon: const Icon(Icons.auto_awesome_outlined),
+                      label: const Text('Expliquer ce mot'),
+                    )
+                  : null,
             ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-            onPressed: () => askAssistant(_explain),
+            onPressed: () => askClaude(_explain),
             icon: const Icon(Icons.auto_awesome_outlined),
-            label: const Text('Explication complète par l’assistant'),
+            label: Text('Explication complète par ${assistant == Assistant.local ? 'Claude' : 'l’assistant'}'),
           ),
         ],
       ),
@@ -101,6 +73,57 @@ class LessonFiche extends StatelessWidget {
             onPressed: () => Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => LessonPage(lesson))),
             child: Text(lesson.done ? 'S’entraîner' : 'Commencer la leçon'),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What the dictionary says of a word: pronunciation, meaning, characters and examples.
+class WordCard extends StatelessWidget {
+  const WordCard(this.w, {this.footer, super.key});
+  final Word w;
+  final Widget? footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 12, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Hanzi(w.hanzi, w.roman, size: 40, weight: FontWeight.w600),
+                      Pronunciation(w, size: 18, align: TextAlign.start),
+                    ],
+                  ),
+                ),
+                IconButton.filledTonal(
+                  tooltip: 'Écouter',
+                  onPressed: () => play(w),
+                  icon: const Icon(Icons.volume_up_rounded),
+                ),
+                IconButton(
+                  tooltip: 'Écouter lentement',
+                  onPressed: () => play(w, slow: true),
+                  icon: const Icon(Icons.slow_motion_video),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(w.fr, style: tt.titleMedium),
+            const SizedBox(height: 8),
+            CharacterBreakdown(w),
+            for (final e in store.examples(w)) ExampleTile(e, highlight: w.hanzi),
+            ?footer,
+          ],
         ),
       ),
     );

@@ -6,7 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lllearner/audio.dart';
 import 'package:lllearner/chat.dart';
 import 'package:lllearner/coach.dart';
+import 'package:lllearner/correction.dart';
 import 'package:lllearner/course.dart';
+import 'package:lllearner/course_local.dart';
+import 'package:lllearner/fiche.dart';
 import 'package:lllearner/local.dart';
 import 'package:lllearner/packs.dart';
 import 'package:lllearner/store.dart';
@@ -54,39 +57,84 @@ void main() {
     await packs.load(dir: dir.path);
   }
 
-  testWidgets('who answers: the only one available, or the learner’s choice', (tester) async {
+  Future<void> show(WidgetTester tester, Widget Function() page) => tester.pumpWidget(
+    MaterialApp(
+      navigatorKey: navigator,
+      theme: buildTheme(ColorScheme.fromSeed(seedColor: seeds.first.color)),
+      home: Scaffold(
+        body: ListenableBuilder(listenable: store, builder: (context, _) => page()),
+      ),
+    ),
+  );
+
+  testWidgets('who answers: the model or Claude, always the learner’s choice', (tester) async {
     addTearDown(() => packs = Packs(catalog));
+    await tester.binding.setSurfaceSize(const Size(800, 4000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final opened = <String>[];
+    messages.setMockMethodCallHandler(claude, (call) async {
+      opened.add(call.arguments as String);
+      return true;
+    });
     await tester.runAsync(() async {
       expect(assistant, Assistant.claudeApp);
       await store.setApiKey('sk-ant-x');
       expect(assistant, Assistant.claudeApi);
       await installed();
     });
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildTheme(ColorScheme.fromSeed(seedColor: seeds.first.color)),
-        home: Scaffold(
-          body: ListenableBuilder(
-            listenable: store,
-            builder: (context, _) => CoachTab(),
-          ), // ignore: prefer_const_constructors
-        ),
-      ),
-    );
-    expect(assistant, Assistant.claudeApi);
+    await show(tester, () => CoachTab()); // ignore: prefer_const_constructors
+    expect(assistant, Assistant.claudeApi); // a key was there first
     await tester.tap(find.text('Hors ligne'));
     await tester.pumpAndSettle();
     expect(assistant, Assistant.local);
     expect(find.textContaining('sans Internet'), findsOneWidget);
     expect(store.backup(), contains('"preferLocal":true'));
 
+    // Without a key, Claude is its app, and what the model can't do opens there.
     store.set(() => store.apiKey = '');
+    await tester.pumpAndSettle();
+    expect(assistant, Assistant.local);
+    double y(String text) => tester.getTopLeft(find.text(text)).dy;
+    const forClaude = ['Leçon sur mesure', 'Expliquer mes erreurs', 'Entraînement ciblé', 'Petite histoire'];
+    final note = tester.getTopLeft(find.textContaining('elles s’ouvrent dans Claude')).dy;
+    for (final title in forClaude) {
+      expect(y(title), greaterThan(note));
+      await tester.tap(find.text(title));
+      await tester.pump();
+    }
+    expect(opened, hasLength(4));
+    expect(opened.first, contains('8 nouveaux mots'));
+
+    await tester.tap(find.text('Claude'));
+    await tester.pumpAndSettle();
+    expect(assistant, Assistant.claudeApp);
+    expect(find.textContaining('elles s’ouvrent dans Claude'), findsNothing);
+    expect(y('Leçon sur mesure'), lessThan(y('Conversation')));
+    await tester.tap(find.text('Marché de nuit'));
+    await tester.pump();
+    expect(opened.last, contains('Jouons une conversation au marché de nuit'));
+
+    store.set(() => store.preferLocal = null); // never chosen: the model, if there's no key
     expect(assistant, Assistant.local);
     packs.delete(pack);
     await tester.pumpAndSettle();
     expect(assistant, Assistant.claudeApp);
     expect(find.text('Hors ligne'), findsNothing);
     expect(Directory('${dir.path}/packs').listSync(), isEmpty); // the engine's cache went with the model
+  });
+
+  testWidgets('a lesson’s words: explained by the model, the lesson by Claude', (tester) async {
+    addTearDown(() => packs = Packs(catalog));
+    await tester.binding.setSurfaceSize(const Size(800, 6000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final lesson = store.nextLesson!;
+    await show(tester, () => LessonFiche(lesson, key: const ValueKey(1)));
+    expect(find.text('Expliquer ce mot'), findsNothing);
+    expect(find.text('Explication complète par l’assistant'), findsOneWidget);
+    await tester.runAsync(installed);
+    await show(tester, () => LessonFiche(lesson, key: const ValueKey(2)));
+    expect(find.text('Expliquer ce mot'), findsNWidgets(lesson.words.length));
+    expect(find.text('Explication complète par Claude'), findsOneWidget);
   });
 
   test('phones that can’t run a model: not offered, never loaded', () async {
@@ -102,10 +150,10 @@ void main() {
   });
 
   test('the model’s errors, before it is loaded', () async {
-    await expectLater(LocalModel('${dir.path}/none').ask([]), emitsError(contains('introuvable')));
+    await expectLater(LocalModel('${dir.path}/none').ask('', []), emitsError(contains('introuvable')));
     final file = File('${dir.path}/model')..createSync();
     device['free'] = 900000000;
-    await expectLater(LocalModel(file.path).ask([]), emitsError(contains('Mémoire insuffisante')));
+    await expectLater(LocalModel(file.path).ask('', []), emitsError(contains('Mémoire insuffisante')));
   });
 
   test('the local prompt: short, with what to practise from the reviews', () async {
@@ -118,17 +166,144 @@ void main() {
     store.addPatterns([for (var i = 0; i < 12; i++) 'erreur $i']);
     for (final c in courses) {
       store.setCourse(c);
-      expect(localSystem(), allOf(contains(c.claude), isNot(contains('{'))));
+      expect(localSystem(), allOf(contains(c.claude), contains(c.local.writing), isNot(contains('{'))));
       expect(localSystem().length, lessThan(2500));
     }
 
     store.setCourse(courseById('man'));
-    expect(withEntries('Bonjour !'), 'Bonjour !');
-    expect(withEntries('我喜歡台灣'), startsWith('Dictionnaire :\n- 喜歡 (xǐhuān) = '));
-    expect(withEntries('台灣 (Táiwān)'), '台灣 (Táiwān)'); // already given
   });
 
-  testWidgets('the chat: loading, streaming, stopping, retrying, importing', (tester) async {
+  test('scenes: one for each scenario, romanized from the deck only', () {
+    addTearDown(() => store.setCourse(courseById('man')));
+    for (final c in courses) {
+      store.setCourse(c);
+      expect(c.local.scenes.keys, c.scenarios.keys);
+      expect(c.local.scene, allOf(contains('{personnage}'), contains('{lieu}'), contains('deux lignes')));
+      for (final s in c.local.scenes.values) {
+        expect([s.opening.hanzi, s.opening.roman, s.opening.fr, s.place, s.role], everyElement(isNotEmpty));
+      }
+    }
+    store.setCourse(courseById('man'));
+    const reply = '1. 我喜歡台灣。\n\n2. J’aime Taïwan.';
+    expect(sceneLine(reply), (hanzi: '我喜歡台灣。', roman: 'wǒ xǐhuān Táiwān.', fr: 'J’aime Taïwan.'));
+    expect(sceneLine(reply, done: false).fr, isEmpty); // still being written
+    expect(sceneLine('我喜歡魑魅。\nJ’aime les démons.').roman, isEmpty); // a word the deck lacks
+    expect(sceneLine('好啊！\nD’accord !').roman, isEmpty); // a particle the deck reads otherwise
+    expect(sceneLine(''), (hanzi: '', roman: '', fr: ''));
+  });
+
+  test('a long role-play: the scene stays, the oldest exchanges go', () {
+    List<Map<String, String>> talk(int n) => [
+      for (var i = 0; i < n; i++) {'role': i.isEven ? 'user' : 'assistant', 'content': '$i'.padRight(100)},
+    ];
+    expect(recent(talk(11)), hasLength(11));
+    final kept = recent(talk(41)).map((m) => int.parse(m['content']!.trim())).toList();
+    expect(kept.take(2), [0, 1]);
+    expect(kept.last, 40);
+    expect(kept.skip(2), [for (var i = 41 - kept.length + 2; i < 41; i++) i]);
+    expect(kept[2].isEven, isTrue); // still one speaker after the other
+    expect(kept, hasLength(17));
+    expect(recent(talk(3), chars: 1), hasLength(3));
+  });
+
+  testWidgets('a role-play: opens without the model, and shows its lines like examples', (tester) async {
+    final scene = store.course.local.scenes['Marché de nuit']!;
+    var asked = <Map<String, String>>[];
+    await show(
+      tester,
+      () => ChatPage(
+        '(La scène commence.)',
+        ask: (messages) {
+          asked = [...messages];
+          return Stream.value('我喜歡台灣。\nJ’aime Taïwan.');
+        },
+        local: true,
+        opening: scene.opening,
+      ),
+    );
+    expect(asked, isEmpty);
+    expect(find.text(scene.opening.fr), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '你好');
+    await tester.tap(find.byTooltip('Envoyer'));
+    await tester.pumpAndSettle();
+    expect(asked.map((m) => m['content']), [
+      '(La scène commence.)',
+      '${scene.opening.hanzi}\n${scene.opening.fr}',
+      '你好',
+    ]);
+    expect(find.text('J’aime Taïwan.'), findsOneWidget);
+    expect(find.text('wǒ xǐhuān Táiwān.'), findsOneWidget);
+  });
+
+  testWidgets('a word’s explanation: under its card, with nothing more to ask', (tester) async {
+    final w = store.words.first;
+    await show(
+      tester,
+      () => ChatPage('', ask: (_) => Stream.value('On l’emploie souvent.'), local: true, header: WordCard(w)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(w.fr), findsOneWidget);
+    expect(find.text('On l’emploie souvent.'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+  });
+
+  testWidgets('a correction: known errors only, and never « correct »', (tester) async {
+    var version = '';
+    Object? failure;
+    var asked = 0;
+    Future<void> check(String sentence) async {
+      if (find.byType(CorrectionPage).evaluate().isEmpty) {
+        await show(
+          tester,
+          () => CorrectionPage(
+            sentence,
+            fix: (_) async {
+              asked++;
+              if (failure case final f?) throw f;
+              return version;
+            },
+          ),
+        );
+      } else {
+        await tester.enterText(find.byType(TextField), sentence);
+        await tester.tap(find.text('Vérifier'));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    version = '我沒有時間。';
+    await check('我不有時間。'); // a rule, and the model agrees
+    expect(find.text('Correction proposée'), findsOneWidget);
+    expect(find.text(version), findsOneWidget);
+    expect(find.text(explanations['buyou']!), findsOneWidget);
+
+    version = '我不有時間。';
+    await check('我不有時間。'); // the rule alone: no corrected sentence
+    expect(find.text('À vérifier'), findsOneWidget);
+    expect(find.text(explanations['buyou']!), findsOneWidget);
+    expect(find.byType(SelectableText), findsNothing);
+
+    version = '我非常喜歡茶。';
+    await check('我很喜歡茶。'); // the model rewrote a right sentence
+    expect(find.textContaining('Aucune erreur repérée'), findsOneWidget);
+    expect(find.textContaining('ne garantit pas'), findsOneWidget);
+    expect(find.text(version), findsNothing);
+
+    asked = 0;
+    await check('wǒ bù yǒu shíjiān');
+    expect(find.textContaining('ne relit pas le pinyin'), findsOneWidget);
+    expect(asked, 0);
+
+    failure = 'Mémoire insuffisante';
+    await check('我不有時間。'); // the rule doesn't need the model
+    expect(find.text('Mémoire insuffisante'), findsOneWidget);
+    expect(find.text('À vérifier'), findsOneWidget);
+    await check('我很喜歡茶。');
+    expect(find.text('Mémoire insuffisante'), findsOneWidget);
+    expect(find.textContaining('Aucune erreur'), findsNothing);
+  });
+
+  testWidgets('the chat: loading, streaming, stopping, retrying, never importing', (tester) async {
     late StreamController<String> engine;
     var asked = <Map<String, String>>[];
     var stopped = 0, closed = false;
@@ -205,10 +380,30 @@ void main() {
     expect(find.byIcon(Icons.error_outline), findsNothing);
     await tester.enterText(find.byType(TextField), 'Encore');
     await whole('[{"hanzi": "雞排飯", "roman": "jīpái fàn", "fr": "Riz au poulet"}]');
-    expect(find.textContaining('1 mot ajouté'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Et mes erreurs ?');
+    await whole('[{"erreur": "confond 二 et 兩"}]');
+    expect(find.byType(SnackBar), findsNothing);
+    expect(store.byKey('man:雞排飯'), isNull);
+    expect(store.patterns, isNot(contains('confond 二 et 兩')));
 
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
     await tester.pumpAndSettle();
     expect(closed, isTrue);
+  });
+
+  testWidgets('Claude’s replies: their words and errors are imported', (tester) async {
+    await show(
+      tester,
+      () => ChatPage(
+        'Commence !',
+        ask: (_) => Stream.value(
+          '[{"hanzi": "雞排飯", "roman": "jīpái fàn", "fr": "Riz au poulet"}, {"erreur": "confond 二 et 兩"}]',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(store.byKey('man:雞排飯'), isNotNull);
+    expect(store.patterns, contains('confond 二 et 兩'));
   });
 }

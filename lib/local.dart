@@ -1,22 +1,24 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:llamadart/llamadart.dart';
 
 import 'audio.dart' show android;
+import 'course_local.dart';
 import 'store.dart';
 
 // The assistant that runs on the phone, without Internet: the language model of an optional pack
 // (packs.dart), read by LiteRT-LM through llamadart. Its library must not be loaded below Android 9
 // (Packs.blocked): nothing here runs until a model is installed, so not on those phones.
 
-/// The local model's instructions, much shorter than Claude's (coach.dart): a small model follows few
-/// rules, and the whole conversation is read again at every answer. [localSystem] fills in the {…}.
+/// The instructions to explain a word, much shorter than Claude's (coach.dart): a small model follows few
+/// rules. [localSystem] fills in the {…}. Role-plays and corrections have their own (course_local.dart).
 const localPrompt = '''
 Tu es le professeur particulier d’un francophone qui apprend {langue}. Réponds en français, en texte brut, avec des phrases courtes et simples.
-Fais exactement ce qu’il demande. Dans un jeu de rôle, reste dans ton personnage : réponds à ce qu’il vient de dire et fais avancer la scène.
-Quand il écrit dans la langue, vérifie d’abord chaque mot : ordre des mots, négation, classificateurs ou particules. S’il y a une faute, donne la phrase corrigée et explique la faute en une phrase ; sinon, ne change rien.
-Les entrées « Dictionnaire » viennent de l’app, pas de lui : appuie-toi dessus pour le sens et la prononciation.
+{ecriture}
+Fais exactement ce qu’il demande, sans rien ajouter.
+Tu te trompes parfois en grammaire. N’explique une règle que si tu en es sûr, et ne dis jamais qu’une phrase est correcte ou naturelle : l’app a un outil « Corriger ma phrase » pour cela.
 
 L’apprenant :
 {profil}''';
@@ -27,6 +29,7 @@ String localSystem() {
   final about = store.about.trim(), known = store.learned.toList(), practice = store.practice();
   return localPrompt
       .replaceFirst('{langue}', store.course.claude)
+      .replaceFirst('{ecriture}', store.course.local.writing)
       .replaceFirst(
         '{profil}',
         [
@@ -34,22 +37,34 @@ String localSystem() {
           known.isEmpty
               ? '- Il débute : il ne connaît encore aucun mot.'
               : '- Il connaît ${known.length} mots, dont : ${known.reversed.take(20).map((w) => w.hanzi).join(', ')}',
-          if (practice.isNotEmpty) '- À travailler maintenant : ${practice.map(_entry).join(' ; ')}',
-          if (store.patterns.isNotEmpty) '- Ses erreurs fréquentes : ${store.patterns.take(3).join(' ; ')}',
+          if (practice.isNotEmpty) '- À travailler maintenant : ${practice.map(entry).join(' ; ')}',
         ].join('\n'),
       );
 }
 
-String _entry(Word w) => '${w.hanzi} (${w.roman}) = ${w.fr.split(';').take(2).join(';').trim()}';
+/// 牛肉麵 (niúròu miàn) = Soupe de nouilles au bœuf
+String entry(Word w) => '${w.hanzi} (${w.roman}) = ${w.fr.split(';').take(3).join(';').trim()}';
 
-/// [text] after the dictionary's entries for the course's words in it, except those already given
-/// with their pronunciation and single characters, often a piece of a word the deck lacks (台北).
-String withEntries(String text) {
-  final words = {
-    for (final (_, w) in store.segment(text))
-      if (w != null && w.hanzi.length > 1 && !text.contains(w.roman)) w,
-  };
-  return words.isEmpty ? text : 'Dictionnaire :\n${words.take(12).map((w) => '- ${_entry(w)}').join('\n')}\n\n$text';
+/// What the model reads again at each line of a role-play: the start (the scene's first line) and the
+/// latest exchanges, up to about [chars] characters, so that long conversations don't slow it down.
+List<Map<String, String>> recent(List<Map<String, String>> messages, {int chars = 1500}) {
+  int length(int i) => messages[i]['content']!.length;
+  var i = messages.length - 1, n = 0;
+  while (i > 2 && (n += length(i - 1) + length(i - 2)) <= chars) {
+    i -= 2;
+  }
+  return i <= 2 ? messages : [...messages.take(2), ...messages.skip(i)];
+}
+
+/// A role-play's line, as the model writes it: the line, then its French translation (once [done], since
+/// it comes last). The model often romanizes wrong: that comes from the deck.
+Example sceneLine(String reply, {bool done = true}) {
+  final lines = [
+    for (final l in reply.split('\n'))
+      if (l.trim().isNotEmpty) l.trim().replaceFirst(RegExp(r'^\d\. *'), ''),
+  ];
+  final line = lines.firstOrNull ?? '';
+  return (hanzi: line, roman: store.romanize(line) ?? '', fr: done && lines.length > 1 ? lines.last : '');
 }
 
 /// A model on the phone, loaded by the first question (off the UI thread, like the answers) and kept
@@ -60,33 +75,90 @@ class LocalModel {
   Future<LlamaEngine>? _engine;
   static Future<void> _closing = Future.value(); // the previous chat's model: never two in memory
 
-  /// The answer, piece by piece; the first piece is empty and means that the model is loaded.
-  /// Cancelling the subscription stops the model. Throws user-facing messages.
-  Stream<String> ask(List<Map<String, String>> messages) async* {
+  /// The answer to [messages] with the instructions of [system], piece by piece; the first piece is empty
+  /// and means that the model is loaded. Cancelling the subscription stops the model. Throws
+  /// user-facing messages. [schema]: of the JSON to answer with, where the engine can enforce one.
+  Stream<String> ask(String system, List<Map<String, String>> messages, {Map<String, dynamic>? schema}) async* {
     final LlamaEngine engine;
+    Map<String, dynamic>? json;
     try {
       engine = await (_engine ??= _load());
       await engine.getTokenCount('.'); // the engine reads the file at its first use only
+      if (schema != null && (await engine.capabilities).supportsStructuredOutput) {
+        json = LlamaStructuredOutput.jsonSchema(schema: schema, decoder: (j) => j).responseFormat;
+      }
     } catch (e) {
       _engine = null;
       throw e is String ? e : _failure(e, 'Le modèle ne se charge pas : supprimez son paquet, puis téléchargez-le');
     }
     yield '';
-    // Past the context's size, the session leaves out the oldest messages.
-    final chat = ChatSession(engine, systemPrompt: localSystem());
-    for (final m in messages.take(messages.length - 1)) {
-      final role = m['role'] == 'user' ? LlamaChatRole.user : LlamaChatRole.assistant;
-      chat.addMessage(LlamaChatMessage.fromText(role: role, text: m['content']!));
-    }
-    yield* chat
+    LlamaChatMessage message(LlamaChatRole role, String text) => LlamaChatMessage.fromText(role: role, text: text);
+    yield* engine
         .create(
-          [LlamaTextContent(withEntries(messages.last['content']!))],
-          params: const GenerationParams(maxTokens: 1536, temp: 0, streamBatchTokenThreshold: 1),
+          [
+            message(LlamaChatRole.system, system),
+            for (final m in messages)
+              message(m['role'] == 'user' ? LlamaChatRole.user : LlamaChatRole.assistant, m['content']!),
+          ],
+          params: const GenerationParams(maxTokens: 512, temp: 0, streamBatchTokenThreshold: 1),
           enableThinking: false,
+          responseFormat: json,
         )
         .textDeltas()
         .handleError((e) => throw _failure(e, 'L’assistant local s’est arrêté : réessayez'));
   }
+
+  /// When to use a word. One answer only: asked to go on, the model invents pronunciations and mixes
+  /// languages. The request names the language and forbids romanization, or it does the same here.
+  Stream<String> explain(Word w) => ask(localSystem(), [
+    {
+      'role': 'user',
+      'content':
+          'Explique-moi en français, en trois phrases courtes et sans romanisation, quand on emploie ce mot : '
+          '${entry(w)}.',
+    },
+  ]);
+
+  /// The next line of a role-play.
+  Stream<String> play(Scene scene, List<Map<String, String>> messages) => ask(
+    store.course.local.scene.replaceFirst('{personnage}', scene.role).replaceFirst('{lieu}', scene.place),
+    recent(messages),
+  );
+
+  /// The model's version of a sentence, for [LocalCourse.filter] only: on its own, it can't be trusted. Null
+  /// if it can't be read.
+  Future<String?> correct(String sentence) async {
+    final c = store.course.local;
+    final answer = StringBuffer();
+    final pieces = ask(c.correct, [
+      for (final (before, after, why) in c.turns) ...[
+        {'role': 'user', 'content': before},
+        {'role': 'assistant', 'content': '{"correction": ${jsonEncode(after)}, "explication": ${jsonEncode(why)}}'},
+      ],
+      {'role': 'user', 'content': sentence},
+    ], schema: _correction);
+    await for (final piece in pieces) {
+      answer.write(piece);
+      final m = RegExp(r'"correction"\s*:\s*("(?:[^"\\]|\\.)*")').firstMatch('$answer');
+      if (m == null) continue;
+      try {
+        return jsonDecode(m[1]!); // stops the model: its explanation isn't used
+      } on FormatException {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  static const _correction = {
+    'type': 'object',
+    'properties': {
+      'correction': {'type': 'string'},
+      'explication': {'type': 'string'},
+    },
+    'required': ['correction', 'explication'],
+    'additionalProperties': false,
+  };
 
   Future<LlamaEngine> _load() async {
     await _closing;

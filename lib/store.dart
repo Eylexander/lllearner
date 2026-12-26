@@ -180,7 +180,7 @@ class Store extends ChangeNotifier {
   bool reminder = false; // daily notification (Reminder.kt)
   int reminderAt = 19 * 60; // minutes after midnight
   String apiKey = ''; // Claude API key (console.anthropic.com), see setApiKey; empty = hand prompts to the Claude app
-  bool preferLocal = false; // with both an API key and a local model: the one that answers
+  bool? preferLocal; // with a local model installed: whether it answers rather than Claude; null = not chosen yet
   bool _keyInFile = false; // until then, the key stays in the state JSON of older versions
   String about = ''; // the learner's own words: why they learn, interests, level (sent to Claude)
   ThemeMode themeMode = ThemeMode.system;
@@ -252,7 +252,7 @@ class Store extends ChangeNotifier {
     reminderAt = j['reminderAt'] ?? 19 * 60;
     apiKey = j['apiKey'] ?? '';
     about = j['about'] ?? '';
-    preferLocal = j['preferLocal'] ?? false;
+    preferLocal = j['preferLocal'];
     themeMode = ThemeMode.values.asNameMap()[j['themeMode']] ?? ThemeMode.system;
     dynamicColor = j['dynamicColor'] ?? true;
     seed = j['seed'] ?? 0;
@@ -590,6 +590,22 @@ class Store extends ChangeNotifier {
       i += n;
     }
     return out;
+  }
+
+  /// The romanization of [text], or null if the deck doesn't give that of each word as it's written.
+  String? romanize(String text) {
+    const marks = {'，': ',', '、': ',', '。': '.', '！': '!', '？': '?', '：': ':', '；': ';'};
+    final out = StringBuffer();
+    for (final (s, w) in segment(text)) {
+      if (w != null && w.hanzi == s && w.roman.isNotEmpty && !course.local.unsure.contains(s)) {
+        out.write(' ${w.roman}');
+      } else if (s.contains(RegExp(r'[\p{L}\p{N}]', unicode: true))) {
+        return null;
+      } else {
+        out.write(marks[s] ?? s);
+      }
+    }
+    return '$out'.replaceAll(RegExp(' +'), ' ').trim();
   }
 
   /// [segment] for languages written in words (Korean): each word linked to the longest deck word it
