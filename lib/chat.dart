@@ -69,6 +69,7 @@ Stream<String> _askClaude(List<Map<String, String>> messages) => Stream.fromFutu
 class ChatPage extends StatefulWidget {
   const ChatPage(
     this.prompt, {
+    this.title = 'Assistant',
     this.ask = _askClaude,
     this.close,
     this.local = false,
@@ -76,7 +77,7 @@ class ChatPage extends StatefulWidget {
     this.header,
     super.key,
   });
-  final String prompt;
+  final String prompt, title;
   final Example? opening; // of a local role-play: the first reply; the next ones are read by [sceneLine]
   final Widget? header; // what the only answer is about, shown above it: nothing more can be asked
 
@@ -97,6 +98,7 @@ class _ChatPageState extends State<ChatPage> {
   final input = TextEditingController();
   final scroll = ScrollController();
   StreamSubscription<String>? reply; // while the assistant answers
+  bool ready = false; // the local model is loaded
   String? text; // what it wrote so far, null until its first piece
   String? error;
 
@@ -120,7 +122,10 @@ class _ChatPageState extends State<ChatPage> {
     reply = widget
         .ask(msgs)
         .listen(
-          (piece) => _show(() => text = (text ?? '') + piece),
+          (piece) => _show(() {
+            ready = true;
+            text = (text ?? '') + piece;
+          }),
           onError: (e) {
             text = null; // asked again as a whole
             _end(e is String ? e : 'Une erreur est survenue : réessayez');
@@ -183,7 +188,7 @@ class _ChatPageState extends State<ChatPage> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Assistant')),
+      appBar: AppBar(title: Text(widget.title)),
       body: Column(
         children: [
           Expanded(
@@ -191,7 +196,7 @@ class _ChatPageState extends State<ChatPage> {
               controller: scroll,
               padding: const EdgeInsets.all(16),
               children: [
-                ?widget.header,
+                if (widget.header case final h?) Padding(padding: const EdgeInsets.only(bottom: 12), child: h),
                 // msgs[0] is the long generated prompt: not shown.
                 for (final (i, m) in [
                   ...msgs.skip(1),
@@ -200,50 +205,42 @@ class _ChatPageState extends State<ChatPage> {
                   Align(
                     alignment: m['role'] == 'user' ? Alignment.centerRight : Alignment.centerLeft,
                     child: Card(
+                      margin: const EdgeInsets.only(bottom: 8),
                       color: m['role'] == 'user' ? cs.primaryContainer : null,
                       child: Padding(
                         padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            widget.opening != null && m['role'] == 'assistant'
-                                ? ExampleTile(
-                                    i == 0 ? widget.opening! : sceneLine(m['content']!, done: i < msgs.length - 1),
-                                  )
-                                : SelectableText(m['content']!, style: script(16)),
-                            if (widget.local && m['role'] == 'assistant')
-                              Padding(
-                                padding: const EdgeInsets.only(top: 8),
-                                child: Text(
-                                  'Assistant local : il peut se tromper.',
-                                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                                ),
-                              ),
-                          ],
-                        ),
+                        child: widget.opening != null && m['role'] == 'assistant'
+                            ? ExampleTile(
+                                i == 0 ? widget.opening! : sceneLine(m['content']!, done: i < msgs.length - 1),
+                              )
+                            : SelectableText(m['content']!, style: script(16)),
                       ),
                     ),
                   ),
                 if (reply != null && (text ?? '').isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      children: [
-                        const CircularProgressIndicator(),
-                        if (widget.local)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 16),
-                            child: Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                text == null
-                                    ? 'Chargement de l’assistant : jusqu’à une minute la première fois…'
-                                    : 'L’assistant réfléchit…',
-                                textAlign: TextAlign.center,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                            const SizedBox(width: 12),
+                            Flexible(
+                              child: Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  widget.local && !ready
+                                      ? 'Chargement de l’assistant : jusqu’à une minute la première fois…'
+                                      : 'L’assistant réfléchit…',
+                                ),
                               ),
                             ),
-                          ),
-                      ],
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 if (error != null)
@@ -255,33 +252,49 @@ class _ChatPageState extends State<ChatPage> {
               ],
             ),
           ),
-          if (widget.header == null)
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: input,
-                        minLines: 1,
-                        maxLines: 4,
-                        style: script(16),
-                        decoration: const InputDecoration(hintText: 'Votre réponse', border: OutlineInputBorder()),
-                        onSubmitted: (_) => _reply(),
-                      ),
-                    ),
-                    reply == null
-                        ? IconButton(tooltip: 'Envoyer', onPressed: _reply, icon: const Icon(Icons.send))
-                        : IconButton(
-                            tooltip: 'Arrêter',
-                            onPressed: _stop,
-                            icon: const Icon(Icons.stop_circle_outlined),
+          SafeArea(
+            child: Column(
+              children: [
+                if (widget.header == null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: input,
+                            minLines: 1,
+                            maxLines: 4,
+                            textInputAction: TextInputAction.send,
+                            style: script(16),
+                            decoration: const InputDecoration(hintText: 'Votre réponse', border: OutlineInputBorder()),
+                            onEditingComplete: () {}, // the keyboard stays for the next reply
+                            onSubmitted: (_) => _reply(),
                           ),
-                  ],
-                ),
-              ),
+                        ),
+                        reply == null
+                            ? IconButton(tooltip: 'Envoyer', onPressed: _reply, icon: const Icon(Icons.send))
+                            : IconButton(
+                                tooltip: 'Arrêter',
+                                onPressed: _stop,
+                                icon: const Icon(Icons.stop_circle_outlined),
+                              ),
+                      ],
+                    ),
+                  ),
+                if (widget.local)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Text(
+                      '${widget.opening == null ? '' : 'Touchez un mot pour le traduire. '}'
+                      'L’assistant peut se tromper.',
+                      textAlign: TextAlign.center,
+                      style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );

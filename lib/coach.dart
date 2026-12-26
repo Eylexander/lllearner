@@ -4,7 +4,6 @@ import 'package:share_plus/share_plus.dart';
 
 import 'chat.dart';
 import 'correction.dart';
-import 'course_local.dart';
 import 'fiche.dart';
 import 'local.dart';
 import 'packs.dart';
@@ -63,6 +62,7 @@ Assistant get assistant =>
 /// Opens a page that uses the local model.
 void _openLocal(Widget Function(LocalModel model) page) {
   final model = LocalModel(packs.model!);
+  FocusManager.instance.primaryFocus?.unfocus(); // or the keyboard comes back with this page
   navigator.currentState?.push(MaterialPageRoute(builder: (_) => page(model)));
 }
 
@@ -70,27 +70,33 @@ void _openLocal(Widget Function(LocalModel model) page) {
 void explainWord(Word w) => _openLocal(
   (model) => ChatPage(
     '', // explain() asks
+    title: 'Expliquer ce mot',
     ask: (_) => model.explain(w),
     close: model.close,
     local: true,
-    header: WordCard(w),
+    header: WordCard(w, brief: true),
   ),
 );
 
-/// A role-play with the local model, from a fixed first line.
-void playScene(Scene scene) => _openLocal(
-  (model) => ChatPage(
-    '(La scène commence.)',
-    ask: (messages) => model.play(scene, messages),
-    close: model.close,
-    local: true,
-    opening: scene.opening,
-  ),
-);
+/// A role-play with the local model, from a fixed first line; [label]: a key of Course.scenarios.
+void playScene(String label) {
+  final scene = store.course.local.scenes[label]!;
+  _openLocal(
+    (model) => ChatPage(
+      '(La scène commence.)',
+      title: label,
+      ask: (messages) => model.play(scene, messages),
+      close: model.close,
+      local: true,
+      opening: scene.opening,
+    ),
+  );
+}
 
 /// Opens Claude with [task] and the learner's profile: in the app with an API key, else in the Claude app.
 Future<void> askClaude(String task) async {
   final prompt = '${_profile()}\n\n$_rules\n\n$task';
+  FocusManager.instance.primaryFocus?.unfocus();
   if (_claude == Assistant.claudeApi) {
     navigator.currentState?.push(MaterialPageRoute(builder: (_) => ChatPage(prompt)));
     return;
@@ -154,8 +160,8 @@ class _CoachTabState extends State<CoachTab> {
     final tt = Theme.of(context).textTheme;
     final c = store.course;
     final local = assistant == Assistant.local;
-    final forClaude = [
-      _Action(
+    final activities = _Activities([
+      (
         icon: Icons.auto_stories,
         title: 'Leçon sur mesure',
         subtitle: 'Vos mots difficiles en contexte, et 8 nouveaux mots à importer',
@@ -165,7 +171,7 @@ class _CoachTabState extends State<CoachTab> {
           'traduction, et enfin 3 petits exercices. $_deckFormat',
         ),
       ),
-      _Action(
+      (
         icon: Icons.psychology,
         title: 'Expliquer mes erreurs',
         subtitle: 'Moyens mnémotechniques, pièges de ${c.hasTones ? 'tons' : 'prononciation'}, exemples',
@@ -176,7 +182,7 @@ class _CoachTabState extends State<CoachTab> {
           'Termine par un mini-quiz de 5 questions.',
         ),
       ),
-      _Action(
+      (
         icon: Icons.fitness_center,
         title: 'Entraînement ciblé',
         subtitle: 'Exercices un par un sur vos erreurs récurrentes, notés sur 10',
@@ -189,7 +195,7 @@ class _CoachTabState extends State<CoachTab> {
           'maîtrise maintenant, lesquelles restent à travailler.',
         ),
       ),
-      _Action(
+      (
         icon: Icons.menu_book,
         title: 'Petite histoire',
         subtitle: 'Un court texte avec uniquement les mots que je connais',
@@ -199,28 +205,11 @@ class _CoachTabState extends State<CoachTab> {
           'en français, et pose-moi 3 questions de compréhension à la fin.',
         ),
       ),
-    ];
+    ]);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Text(switch (assistant) {
-            Assistant.claudeApp =>
-              'Choisissez une activité : l’assistant s’ouvre avec un message prêt, qui contient votre profil (mots '
-                  'difficiles, erreurs récentes). Pour récupérer de nouveaux mots, partagez ensuite la réponse de '
-                  'l’assistant vers LLLearner. Avec une clé API Claude ou l’assistant hors ligne (réglages), tout se '
-                  'passe dans l’app.',
-            Assistant.claudeApi =>
-              'Choisissez une activité : l’assistant répond ici, à partir de votre profil (ce que vous écrivez ci-dessous, '
-                  'mots difficiles, erreurs récentes). Les nouveaux mots qu’il propose deviennent vos prochaines leçons.',
-            Assistant.local =>
-              'Choisissez une activité : l’assistant répond ici, sans Internet. Il est moins sûr que Claude : il fait la '
-                  'conversation, repère les fautes les plus fréquentes et explique un mot depuis sa fiche.',
-          }, style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
-        ),
-        const SizedBox(height: 16),
         if (model != null) ...[
           SegmentedButton(
             segments: const [
@@ -230,19 +219,19 @@ class _CoachTabState extends State<CoachTab> {
             selected: {local},
             onSelectionChanged: (s) => store.set(() => store.preferLocal = s.single),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
         ],
-        TextFormField(
-          initialValue: store.about,
-          minLines: 2,
-          maxLines: 5,
-          decoration: const InputDecoration(
-            labelText: 'À propos de moi',
-            hintText: 'Pourquoi vous apprenez, vos centres d’intérêt, votre métier, un voyage prévu…',
-            border: OutlineInputBorder(),
-          ),
-          onChanged: store.setAbout,
-          onTapOutside: (_) => FocusScope.of(context).unfocus(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Text(switch (assistant) {
+            Assistant.claudeApp =>
+              'Chaque activité s’ouvre dans l’app Claude, avec un message adapté à votre profil. Pour ajouter les mots '
+                  'qu’elle propose, partagez sa réponse vers LLLearner.',
+            Assistant.claudeApi =>
+              'L’assistant répond ici, à partir de votre profil. Les nouveaux mots qu’il propose deviennent vos '
+                  'prochaines leçons.',
+            Assistant.local => 'L’assistant répond sur le téléphone, sans Internet. Il est moins sûr que Claude.',
+          }, style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
         ),
         const SizedBox(height: 16),
         if (store.patterns.isNotEmpty) ...[
@@ -271,8 +260,7 @@ class _CoachTabState extends State<CoachTab> {
           ),
           const SizedBox(height: 12),
         ],
-        if (!local) ...forClaude,
-        const SizedBox(height: 4),
+        if (!local) ...[activities, const SizedBox(height: 12)],
         Card(
           child: Padding(
             padding: const EdgeInsets.all(20),
@@ -283,15 +271,13 @@ class _CoachTabState extends State<CoachTab> {
                   children: [
                     Icon(Icons.forum, color: cs.primary),
                     const SizedBox(width: 12),
-                    Text('Conversation', style: tt.titleMedium),
+                    Expanded(child: Text('Conversation', style: tt.titleMedium)),
                   ],
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  local
-                      ? 'Jeu de rôle, sans corrections : pour elles, voyez « Corriger ma phrase »'
-                      : 'Jeu de rôle avec corrections à chaque réplique',
-                  style: tt.bodySmall,
+                  local ? 'Jeu de rôle, sans corrections' : 'Jeu de rôle, avec corrections à chaque réplique',
+                  style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                 ),
                 const SizedBox(height: 12),
                 Wrap(
@@ -302,7 +288,7 @@ class _CoachTabState extends State<CoachTab> {
                       ActionChip(
                         label: Text(label),
                         onPressed: () => local
-                            ? playScene(c.local.scenes[label]!)
+                            ? playScene(label)
                             : askClaude(
                                 'Jouons une conversation $where. Tu joues mon interlocuteur, moi l’apprenant. Règles : une '
                                 'seule réplique à la fois, simple et adaptée à mon niveau (réutilise mes mots), avec '
@@ -329,14 +315,17 @@ class _CoachTabState extends State<CoachTab> {
                   children: [
                     Icon(Icons.spellcheck, color: cs.primary),
                     const SizedBox(width: 12),
-                    Text('Corriger ma phrase', style: tt.titleMedium),
+                    Expanded(child: Text('Corriger ma phrase', style: tt.titleMedium)),
                   ],
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: sentence,
                   style: script(18),
-                  decoration: InputDecoration(hintText: c.sentenceHint, border: const OutlineInputBorder()),
+                  decoration: InputDecoration(
+                    hintText: local ? c.sentenceHint.split(' / ').first : c.sentenceHint, // reads no romanization
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 FilledButton.tonalIcon(
@@ -351,68 +340,99 @@ class _CoachTabState extends State<CoachTab> {
                       'une variante.',
                     );
                   },
-                  icon: const Icon(Icons.send),
-                  label: const Text('Envoyer à l’assistant'),
+                  icon: Icon(local ? Icons.spellcheck : Icons.send),
+                  label: Text(local ? 'Vérifier' : 'Envoyer à l’assistant'),
                 ),
               ],
             ),
           ),
         ),
         const SizedBox(height: 12),
-        if (local) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
-            child: Text(
-              'L’assistant hors ligne n’est pas assez fiable pour les activités suivantes : elles s’ouvrent dans Claude.',
-              style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+        if (packs.offered case final p?) ...[
+          Card(
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              leading: Icon(Icons.download_for_offline_outlined, color: cs.primary),
+              title: Text(p.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                'Converser et vérifier vos phrases sans Internet. À télécharger : ${formatBytes(p.bytes)}',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PacksPage())),
             ),
           ),
-          ...forClaude,
+          const SizedBox(height: 12),
         ],
-        Card(
-          color: cs.secondaryContainer,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
+        if (local) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 16, 4, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.download, color: cs.onSecondaryContainer),
-                    const SizedBox(width: 12),
-                    Text(
-                      'Importer les mots de l’assistant',
-                      style: tt.titleMedium?.copyWith(color: cs.onSecondaryContainer),
-                    ),
-                  ],
-                ),
+                Text('Avec Claude', style: tt.titleMedium),
                 const SizedBox(height: 4),
                 Text(
-                  'Le plus simple : dans l’app Claude, partagez la réponse vers LLLearner. Sinon, collez-la ici. Les mots '
-                  'importés deviennent vos prochaines leçons.',
-                  style: tt.bodySmall?.copyWith(color: cs.onSecondaryContainer),
+                  'Trop difficiles pour l’assistant hors ligne : elles s’ouvrent dans Claude.',
+                  style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: deck,
-                  minLines: 3,
-                  maxLines: 6,
-                  decoration: InputDecoration(
-                    hintText: '[{"hanzi": "${c.greetings[1].$1}", "roman": "${c.greetings[1].$2}", …}]',
-                    border: const OutlineInputBorder(),
-                    filled: true,
-                    fillColor: cs.surface,
-                    suffixIcon: IconButton(
-                      tooltip: 'Coller',
-                      icon: const Icon(Icons.content_paste),
-                      onPressed: () async => deck.text = (await Clipboard.getData('text/plain'))?.text ?? '',
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                FilledButton.icon(onPressed: import, icon: const Icon(Icons.add), label: const Text('Importer')),
               ],
             ),
+          ),
+          activities,
+          const SizedBox(height: 12),
+        ],
+        const SizedBox(height: 12),
+        TextFormField(
+          initialValue: store.about,
+          minLines: 2,
+          maxLines: 5,
+          decoration: const InputDecoration(
+            labelText: 'À propos de moi',
+            hintText: 'Pourquoi vous apprenez, vos centres d’intérêt, votre métier, un voyage prévu…',
+            helperText: 'Pour des leçons et des exemples qui vous ressemblent',
+            helperMaxLines: 2,
+            border: OutlineInputBorder(),
+          ),
+          onChanged: store.setAbout,
+          onTapOutside: (_) => FocusScope.of(context).unfocus(),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            tilePadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+            childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            leading: const Icon(Icons.playlist_add),
+            title: const Text('Importer des mots', style: TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text('Depuis une réponse de Claude', style: TextStyle(color: cs.onSurfaceVariant)),
+            children: [
+              Text(
+                'Le plus simple : dans l’app Claude, partagez la réponse vers LLLearner. Sinon, collez-la ici. Les mots '
+                'importés deviennent vos prochaines leçons.',
+                style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: deck,
+                minLines: 3,
+                maxLines: 6,
+                decoration: InputDecoration(
+                  hintText: 'La réponse entière, avec sa liste de mots',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    tooltip: 'Coller',
+                    icon: const Icon(Icons.content_paste),
+                    onPressed: () async => deck.text = (await Clipboard.getData('text/plain'))?.text ?? '',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              FilledButton.tonalIcon(onPressed: import, icon: const Icon(Icons.add), label: const Text('Importer')),
+            ],
           ),
         ),
       ],
@@ -420,31 +440,30 @@ class _CoachTabState extends State<CoachTab> {
   }
 }
 
-class _Action extends StatelessWidget {
-  const _Action({required this.icon, required this.title, required this.subtitle, required this.onTap});
-  final IconData icon;
-  final String title, subtitle;
-  final VoidCallback onTap;
+typedef _Activity = ({IconData icon, String title, String subtitle, VoidCallback onTap});
+
+/// What only Claude does well enough.
+class _Activities extends StatelessWidget {
+  const _Activities(this.all);
+  final List<_Activity> all;
 
   @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: ListTile(
-          onTap: onTap,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-          leading: CircleAvatar(
-            backgroundColor: cs.primaryContainer,
-            child: Icon(icon, color: cs.onPrimaryContainer),
+  Widget build(BuildContext context) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      children: [
+        for (final (i, a) in all.indexed) ...[
+          if (i > 0) const Divider(height: 1, indent: 60, endIndent: 20),
+          ListTile(
+            onTap: a.onTap,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+            leading: Icon(a.icon, color: Theme.of(context).colorScheme.primary),
+            title: Text(a.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text(a.subtitle),
+            trailing: Icon(_claude == Assistant.claudeApp ? Icons.open_in_new : Icons.chevron_right, size: 20),
           ),
-          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-          subtitle: Text(subtitle),
-          trailing: Icon(_claude == Assistant.claudeApp ? Icons.open_in_new : Icons.chevron_right),
-        ),
-      ),
-    );
-  }
+        ],
+      ],
+    ),
+  );
 }

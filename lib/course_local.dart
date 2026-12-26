@@ -21,6 +21,7 @@ class LocalCourse {
     required this.findError,
     required this.filter,
     this.unsure = '',
+    this.translates = true,
   });
 
   final String writing; // how to write the language, in the chat's prompt
@@ -37,6 +38,9 @@ class LocalCourse {
 
   /// Characters the deck reads otherwise than sentences do (啊 ā, but a at the end): not romanized.
   final String unsure;
+
+  /// Whether the French of the model's lines in a role-play is right often enough to be shown.
+  final bool translates;
 }
 
 /// What is shown for each known error, instead of the model's own explanations.
@@ -397,4 +401,5 @@ correction : la phrase entière corrigée, ou recopiée telle quelle si elle est
   ],
   findError: _korError,
   filter: _korFilter,
+  translates: false, // 카드로 계산해 주세요 became « je peux payer par carte »
 );

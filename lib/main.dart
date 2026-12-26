@@ -116,7 +116,7 @@ class _ShellState extends State<Shell> {
     builder: (context, _) {
       final due = store.due.length;
       // Not const: identical const widgets are skipped on rebuild, so they wouldn't show store changes.
-      final pages = [LearnTab(), ReviewTab(), PracticeTab(), LexiconTab(), CoachTab()];
+      final pages = [LearnTab(), ReviewTab(), PracticeTab(), LexiconTab(), CoachTab(key: ValueKey(store.course.id))];
       return Scaffold(
         appBar: AppBar(titleSpacing: 12, title: CourseButton(), actions: [StreakChip(), const SizedBox(width: 12)]),
         body: AnimatedSwitcher(

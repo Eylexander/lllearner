@@ -343,9 +343,29 @@ void main() {
 
     await tester.runAsync(() => start(pack([1, 2, 3])));
     await tester.pumpWidget(app(const Key('one')));
-    await tester.scrollUntilVisible(find.text('Télécharger (1 ko)'), 200);
+    await tester.scrollUntilVisible(find.text('Télécharger (1\u00a0ko)'), 200);
     expect(find.textContaining('CC0'), findsOneWidget);
     expect(ranges, isEmpty);
+
+    // Deleting asks first: it may be gigabytes to download again.
+    final p = pack(voice('man:你好', [1]));
+    File('${dir.path}/packs/test-1.pack')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(voice('man:你好', [1]));
+    await tester.runAsync(() => start(p));
+    await tester.pumpWidget(app(const Key('installed')));
+    await tester.scrollUntilVisible(find.text('Supprimer'), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Supprimer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Garder'));
+    await tester.pumpAndSettle();
+    expect(packs.installed(p), 1);
+    await tester.tap(find.text('Supprimer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Supprimer').last);
+    await tester.pumpAndSettle();
+    expect(packs.installed(p), isNull);
   });
 
   testWidgets('importing a backup: refused, declined, then confirmed', (tester) async {
@@ -394,6 +414,6 @@ void main() {
   });
 
   test('sizes in French', () {
-    expect([1, 312400000, 2480000000].map(formatBytes), ['1 ko', '312 Mo', '2,5 Go']);
+    expect([1, 312400000, 2480000000].map(formatBytes), ['1\u00a0ko', '312\u00a0Mo', '2,5\u00a0Go']);
   });
 }

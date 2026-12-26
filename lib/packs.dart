@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
-import 'package:sqlite3/sqlite3.dart';
+import 'package:sqlite3/sqlite3.dart' hide Row;
 
 import 'audio.dart' show android;
 
@@ -100,6 +100,10 @@ class Packs extends ChangeNotifier {
     }
     return null;
   }
+
+  /// The language model to suggest: this phone can run it, and has none.
+  Pack? get offered =>
+      model == null && _modelBlocked == null ? catalog.where((p) => p.kind == PackKind.model).firstOrNull : null;
 
   int? installed(Pack p) => _installed[p.id];
   String? error(Pack p) => _errors[p.id];
@@ -294,10 +298,10 @@ class Packs extends ChangeNotifier {
 
 /// 312 400 000 → '312 Mo', 2 480 000 000 → '2,5 Go'.
 String formatBytes(int n) => n >= 1000000000
-    ? '${(n / 1e9).toStringAsFixed(1).replaceFirst('.', ',')} Go'
+    ? '${(n / 1e9).toStringAsFixed(1).replaceFirst('.', ',')}\u00a0Go'
     : n >= 1000000
-    ? '${(n / 1e6).round()} Mo'
-    : '${(n / 1e3).ceil()} ko';
+    ? '${(n / 1e6).round()}\u00a0Mo'
+    : '${(n / 1e3).ceil()}\u00a0ko';
 
 /// The optional packs: nothing is downloaded until the learner asks for it here.
 class PacksPage extends StatelessWidget {
@@ -349,6 +353,29 @@ class PacksPage extends StatelessWidget {
   );
 }
 
+Future<void> _confirm(
+  BuildContext context, {
+  required String title,
+  required String text,
+  required String no,
+  required String yes,
+  required VoidCallback then,
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: Text(title),
+      content: Text(text),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(no)),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(yes)),
+      ],
+    ),
+  );
+  if (ok == true) then();
+}
+
 class _PackCard extends StatelessWidget {
   const _PackCard(this.pack);
   final Pack pack;
@@ -371,15 +398,28 @@ class _PackCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(pack.description),
             const SizedBox(height: 4),
-            Text(
-              [size, pack.credits, if (installed != null) 'installé'].join(' · '),
-              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-            ),
+            Text('$size · ${pack.credits}', style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+            if (installed != null && !running)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(
+                  children: [
+                    Icon(Icons.check_circle, size: 20, color: cs.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(pack.kind == PackKind.model ? 'Installé : ouvrez l’onglet Assistant' : 'Installé'),
+                    ),
+                  ],
+                ),
+              ),
             if (running) ...[
               const SizedBox(height: 12),
               LinearProgressIndicator(value: verifying ? null : partial / pack.bytes),
               const SizedBox(height: 4),
-              Text(verifying ? 'Vérification…' : '${formatBytes(partial)} sur $size', style: tt.bodySmall),
+              Text(
+                verifying ? 'Vérification…' : '${partial * 100 ~/ pack.bytes} % · ${formatBytes(partial)} sur $size',
+                style: tt.bodySmall,
+              ),
             ],
             if (error != null)
               Padding(
@@ -406,9 +446,32 @@ class _PackCard extends StatelessWidget {
                     ),
                   ),
                 if (running || partial > 0)
-                  TextButton(onPressed: () => packs.cancel(pack), child: const Text('Annuler le téléchargement')),
+                  TextButton(
+                    onPressed: () => _confirm(
+                      context,
+                      title: 'Annuler le téléchargement ?',
+                      text: 'Ce qui est déjà téléchargé (${formatBytes(partial)}) sera effacé.',
+                      no: 'Continuer',
+                      yes: 'Effacer',
+                      then: () {
+                        // It may have ended meanwhile.
+                        if (packs.running(pack) || packs.partial(pack) > 0) packs.cancel(pack);
+                      },
+                    ),
+                    child: const Text('Annuler le téléchargement'),
+                  ),
                 if (!running && installed != null)
-                  TextButton(onPressed: () => packs.delete(pack), child: const Text('Supprimer')),
+                  TextButton(
+                    onPressed: () => _confirm(
+                      context,
+                      title: 'Supprimer « ${pack.title} » ?',
+                      text: 'Pour le retrouver, il faudra retélécharger $size.',
+                      no: 'Garder',
+                      yes: 'Supprimer',
+                      then: () => packs.delete(pack),
+                    ),
+                    child: const Text('Supprimer'),
+                  ),
               ],
             ),
           ],

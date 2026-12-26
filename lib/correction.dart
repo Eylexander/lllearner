@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'course_local.dart';
 import 'store.dart';
+import 'widgets.dart';
 
 /// "Correct my sentence" with the local model: shows only known errors, found by the course's rules or by its
 /// filter on the model's version, with the app's own explanations.
@@ -76,7 +77,6 @@ class _CorrectionPageState extends State<CorrectionPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     return Scaffold(
       appBar: AppBar(title: const Text('Corriger ma phrase')),
@@ -86,7 +86,11 @@ class _CorrectionPageState extends State<CorrectionPage> {
           TextField(
             controller: input,
             style: script(18),
-            decoration: const InputDecoration(border: OutlineInputBorder()),
+            decoration: InputDecoration(
+              hintText: store.course.sentenceHint.split(' / ').first,
+              border: const OutlineInputBorder(),
+              suffixIcon: IconButton(tooltip: 'Effacer', onPressed: input.clear, icon: const Icon(Icons.close)),
+            ),
             onSubmitted: (_) => _check(),
           ),
           const SizedBox(height: 12),
@@ -105,10 +109,7 @@ class _CorrectionPageState extends State<CorrectionPage> {
                   children: [
                     Text(corrected == null ? 'À vérifier' : 'Correction proposée', style: tt.titleMedium),
                     if (corrected case final s?)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: SelectableText(s, style: script(22, color: cs.primary)),
-                      ),
+                      ExampleTile((hanzi: s, roman: store.romanize(s) ?? '', fr: ''), key: ValueKey(s)),
                     const SizedBox(height: 8),
                     Text(explanations[error]!, style: script(16)),
                   ],
@@ -132,7 +133,11 @@ class _CorrectionPageState extends State<CorrectionPage> {
                 ],
               ),
             ),
-          if (message case final m?) Semantics(liveRegion: true, child: Text(m, style: tt.bodyLarge)),
+          if (message case final m?)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Semantics(liveRegion: true, child: Text(m, style: tt.bodyLarge)),
+            ),
         ],
       ),
     );

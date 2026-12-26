@@ -14,6 +14,7 @@ import 'package:lllearner/local.dart';
 import 'package:lllearner/packs.dart';
 import 'package:lllearner/store.dart';
 import 'package:lllearner/theme.dart';
+import 'package:lllearner/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -95,6 +96,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(assistant, Assistant.local);
     double y(String text) => tester.getTopLeft(find.text(text)).dy;
+    await tester.showKeyboard(find.widgetWithText(TextField, '我想喝珍珠奶茶'));
+    expect(tester.testTextInput.isVisible, isTrue);
     const forClaude = ['Leçon sur mesure', 'Expliquer mes erreurs', 'Entraînement ciblé', 'Petite histoire'];
     final note = tester.getTopLeft(find.textContaining('elles s’ouvrent dans Claude')).dy;
     for (final title in forClaude) {
@@ -103,6 +106,7 @@ void main() {
       await tester.pump();
     }
     expect(opened, hasLength(4));
+    expect(tester.testTextInput.isVisible, isFalse); // or it would come back over the page
     expect(opened.first, contains('8 nouveaux mots'));
 
     await tester.tap(find.text('Claude'));
@@ -120,6 +124,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(assistant, Assistant.claudeApp);
     expect(find.text('Hors ligne'), findsNothing);
+    expect(find.text(pack.title), findsOneWidget); // suggested again
     expect(Directory('${dir.path}/packs').listSync(), isEmpty); // the engine's cache went with the model
   });
 
@@ -183,6 +188,8 @@ void main() {
         expect([s.opening.hanzi, s.opening.roman, s.opening.fr, s.place, s.role], everyElement(isNotEmpty));
       }
     }
+    expect(store.course.id, 'kor');
+    expect(sceneLine('네, 카드로 계산해 주세요.\nJe peux payer par carte.').fr, isEmpty); // its French can't be trusted
     store.setCourse(courseById('man'));
     const reply = '1. 我喜歡台灣。\n\n2. J’aime Taïwan.';
     expect(sceneLine(reply), (hanzi: '我喜歡台灣。', roman: 'wǒ xǐhuān Táiwān.', fr: 'J’aime Taïwan.'));
@@ -232,6 +239,7 @@ void main() {
       '你好',
     ]);
     expect(find.text('J’aime Taïwan.'), findsOneWidget);
+    expect(find.textContaining('peut se tromper'), findsOneWidget); // once, not under each line
     expect(find.text('wǒ xǐhuān Táiwān.'), findsOneWidget);
   });
 
@@ -251,6 +259,7 @@ void main() {
     var version = '';
     Object? failure;
     var asked = 0;
+    List<String> shown() => [for (final t in tester.widgetList<ExampleTile>(find.byType(ExampleTile))) t.example.hanzi];
     Future<void> check(String sentence) async {
       if (find.byType(CorrectionPage).evaluate().isEmpty) {
         await show(
@@ -274,20 +283,20 @@ void main() {
     version = '我沒有時間。';
     await check('我不有時間。'); // a rule, and the model agrees
     expect(find.text('Correction proposée'), findsOneWidget);
-    expect(find.text(version), findsOneWidget);
+    expect(shown(), [version]);
     expect(find.text(explanations['buyou']!), findsOneWidget);
 
     version = '我不有時間。';
     await check('我不有時間。'); // the rule alone: no corrected sentence
     expect(find.text('À vérifier'), findsOneWidget);
     expect(find.text(explanations['buyou']!), findsOneWidget);
-    expect(find.byType(SelectableText), findsNothing);
+    expect(shown(), isEmpty);
 
     version = '我非常喜歡茶。';
     await check('我很喜歡茶。'); // the model rewrote a right sentence
     expect(find.textContaining('Aucune erreur repérée'), findsOneWidget);
     expect(find.textContaining('ne garantit pas'), findsOneWidget);
-    expect(find.text(version), findsNothing);
+    expect(shown(), isEmpty);
 
     asked = 0;
     await check('wǒ bù yǒu shíjiān');
@@ -301,6 +310,40 @@ void main() {
     await check('我很喜歡茶。');
     expect(find.text('Mémoire insuffisante'), findsOneWidget);
     expect(find.textContaining('Aucune erreur'), findsNothing);
+  });
+
+  testWidgets('the assistant’s pages fit a small phone with large text', (tester) async {
+    addTearDown(() => packs = Packs(catalog));
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    Future<void> through() async {
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 25; i++) {
+        await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+        await tester.pumpAndSettle(); // an overflow fails the test
+      }
+    }
+
+    await show(tester, () => CoachTab(key: const ValueKey(1)));
+    await through();
+    await tester.scrollUntilVisible(find.text('Importer des mots'), 300, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Importer des mots'));
+    await through();
+    await tester.runAsync(installed);
+    await show(tester, () => CoachTab(key: const ValueKey(2)));
+    await through();
+    final opening = store.course.local.scenes['Restaurant']!.opening;
+    await show(
+      tester,
+      () => ChatPage('', title: 'Restaurant', ask: (_) => Stream.value('好。'), local: true, opening: opening),
+    );
+    await through();
+    await show(tester, () => CorrectionPage('我不有時間。', fix: (_) async => '我沒有時間。'));
+    await through();
   });
 
   testWidgets('the chat: loading, streaming, stopping, retrying, never importing', (tester) async {

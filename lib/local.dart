@@ -64,7 +64,8 @@ Example sceneLine(String reply, {bool done = true}) {
       if (l.trim().isNotEmpty) l.trim().replaceFirst(RegExp(r'^\d\. *'), ''),
   ];
   final line = lines.firstOrNull ?? '';
-  return (hanzi: line, roman: store.romanize(line) ?? '', fr: done && lines.length > 1 ? lines.last : '');
+  final fr = done && lines.length > 1 && store.course.local.translates ? lines.last : '';
+  return (hanzi: line, roman: store.romanize(line) ?? '', fr: fr);
 }
 
 /// A model on the phone, loaded by the first question (off the UI thread, like the answers) and kept

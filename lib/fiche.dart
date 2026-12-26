@@ -81,9 +81,10 @@ class LessonFiche extends StatelessWidget {
 
 /// What the dictionary says of a word: pronunciation, meaning, characters and examples.
 class WordCard extends StatelessWidget {
-  const WordCard(this.w, {this.footer, super.key});
+  const WordCard(this.w, {this.footer, this.brief = false, super.key});
   final Word w;
   final Widget? footer;
+  final bool brief; // without its characters and examples
 
   @override
   Widget build(BuildContext context) {
@@ -120,8 +121,10 @@ class WordCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(w.fr, style: tt.titleMedium),
             const SizedBox(height: 8),
-            CharacterBreakdown(w),
-            for (final e in store.examples(w)) ExampleTile(e, highlight: w.hanzi),
+            if (!brief) ...[
+              CharacterBreakdown(w),
+              for (final e in store.examples(w)) ExampleTile(e, highlight: w.hanzi),
+            ],
             ?footer,
           ],
         ),
