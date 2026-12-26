@@ -24,7 +24,7 @@ Future<void> speak(String text, {bool slow = false}) async {
       ?..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text('Voix ${store.course.native} indisponible'),
+          content: Text('Voix ${store.course.voiceName} indisponible'),
           action: SnackBarAction(label: 'Réglages', onPressed: openTtsSettings),
         ),
       );
@@ -53,7 +53,7 @@ Future<List<Map<String, String>>> courseVoices() async {
   try {
     return [
       for (final v in await tts.getVoices as List? ?? const [])
-        if (v is Map && _speaks('${v['locale']}', store.course.tts) && !'${v['name']}'.endsWith('-language'))
+        if (v is Map && store.course.speaks('${v['locale']}') && !'${v['name']}'.endsWith('-language'))
           {for (final e in v.entries) '${e.key}': '${e.value}'},
     ]..sort((a, b) => '${a['name']}'.compareTo('${b['name']}'));
   } catch (_) {
@@ -63,13 +63,6 @@ Future<List<Map<String, String>>> courseVoices() async {
 
 bool isOnline(Map<String, String> voice) => voice['network_required'] == '1';
 bool isMissing(Map<String, String> voice) => '${voice['features']}'.contains('notInstalled');
-
-/// Whether a voice's locale is the language and region of [tag] (zh-TW matches cmn_TW, zh-Hant-TW).
-bool _speaks(String locale, String tag) {
-  const alias = {'cmn': 'zh', 'zho': 'zh', 'chi': 'zh', 'kor': 'ko'};
-  final v = locale.toLowerCase().replaceAll('_', '-').split('-'), t = tag.toLowerCase().split('-');
-  return (alias[v.first] ?? v.first) == t.first && (t.length < 2 || v.skip(1).contains(t[1]));
-}
 
 const android = MethodChannel('lllearner/android');
 

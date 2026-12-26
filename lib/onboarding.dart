@@ -246,7 +246,7 @@ class _PronPage extends StatelessWidget {
                   child: ListTile(
                     leading: Icon(Icons.record_voice_over_outlined, color: cs.onTertiaryContainer),
                     title: Text(
-                      'Installez la voix ${store.course.native}',
+                      'Installez la voix ${store.course.voiceName}',
                       style: TextStyle(color: cs.onTertiaryContainer),
                     ),
                     subtitle: Text(

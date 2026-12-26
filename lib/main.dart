@@ -1,5 +1,6 @@
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'audio.dart';
 import 'coach.dart';
@@ -39,6 +40,9 @@ class App extends StatelessWidget {
           );
           return MaterialApp(
             title: 'LLLearner',
+            locale: const Locale('fr'),
+            supportedLocales: const [Locale('fr')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             scaffoldMessengerKey: messenger,
             navigatorKey: navigator,
             navigatorObservers: [_stopSpeech],
@@ -89,10 +93,11 @@ class _ShellState extends State<Shell> {
   }
 
   void _fromClaude(String text) {
-    final msg = importDeck(text);
-    Navigator.of(context).popUntil((r) => r.isFirst);
-    go(0); // imported words are the next lessons
-    messenger.currentState?.showSnackBar(SnackBar(content: Text('Assistant IA → $msg')));
+    final (:ok, :message) = importDeck(text);
+    if (ok) go(0); // imported words are the next lessons; a running one stays open above
+    messenger.currentState?.showSnackBar(
+      SnackBar(content: Text('Import : ${message[0].toLowerCase()}${message.substring(1)}')),
+    );
   }
 
   static const _tabs = [

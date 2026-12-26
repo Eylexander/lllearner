@@ -26,6 +26,12 @@ void main() {
     Directory(dir).deleteSync(recursive: true);
   });
 
+  /// A user.db from an older version, with this state JSON.
+  void oldDb(Map<String, Object?> state) => sqlite3.open('$dir/user.db')
+    ..execute('CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT)')
+    ..execute("INSERT INTO meta VALUES ('state', ?)", [jsonEncode(state)])
+    ..close();
+
   Future<Store> fresh() async {
     final s = Store();
     await s.load(dir: dir);
@@ -120,7 +126,7 @@ void main() {
     final s = await fresh();
     expect(s.addWords([Word('man', '鹹酥雞', 'xiánsūjī', 'Poulet frit', 'Marché de nuit')]), 1);
     expect(s.addWords([Word('man', '謝謝', 'xièxie', 'Merci', 'Claude')]), 0); // already bundled
-    expect(s.units.first.section, 'Vos mots de l’assistant IA');
+    expect(s.units.first.section, 'Vos mots de l’assistant');
     expect(s.units.first.title, 'Marché de nuit');
     expect(s.nextLesson!.words.single.hanzi, '鹹酥雞');
     s.set(() {
@@ -139,6 +145,79 @@ void main() {
     expect(again.byKey('man:你好')!.reps, 1);
     expect((again.onboarded, again.pron, again.dynamicColor, again.seed), (true, Pron.both, false, 2));
     expect((again.voice?['name'], again.reminder, again.reminderAt), ('cmn-tw-x-ctd-local', true, 510));
+  });
+
+  test('one voice per course; the old single one goes to the course it speaks', () async {
+    oldDb({
+      'course': 'kor',
+      'voice': {'name': 'cmn-tw-x-ctd-local', 'locale': 'cmn_TW'},
+    });
+    final s = await fresh();
+    expect(s.voice, isNull); // Korean never had one
+    s.setCourse(courseById('man'));
+    expect(s.voice?['name'], 'cmn-tw-x-ctd-local');
+    s.setCourse(courseById('kor'));
+    s.set(() => s.voice = {'name': 'ko-kr-x-ism-local', 'locale': 'ko-KR'});
+
+    final again = await fresh();
+    expect(again.voice?['name'], 'ko-kr-x-ism-local');
+    again.setCourse(courseById('man'));
+    expect(again.voice?['name'], 'cmn-tw-x-ctd-local');
+    again.set(() => again.voice = null);
+    expect((await fresh()).voice, isNull);
+  });
+
+  group('the API key moves out of user.db', () {
+    const key = 'sk-ant-api03-SECRET';
+    bool leaked() => ['user.db', 'user.db-wal'].map((f) => File('$dir/$f')).any((f) {
+      return f.existsSync() && latin1.decode(f.readAsBytesSync()).contains(key);
+    });
+
+    test('into its own file, leaving no trace', () async {
+      oldDb({'apiKey': key, 'about': 'Taipei'});
+      expect(leaked(), isTrue);
+      final s = await fresh();
+      expect((s.apiKey, s.about), (key, 'Taipei'));
+      expect(leaked(), isFalse);
+      s.setAbout('Tainan');
+      expect(leaked(), isFalse);
+      expect((await fresh()).apiKey, key);
+
+      await s.setApiKey('');
+      expect((await fresh()).apiKey, '');
+    });
+
+    test('after a failure, at the next launch', () async {
+      oldDb({'apiKey': key});
+      final blocker = Directory('$dir/claude_api_key.tmp')..createSync(); // the file can't be written
+      final s = await fresh();
+      expect(s.apiKey, key);
+      s.setAbout('Tainan'); // must not drop the only copy
+      s.close();
+      opened.remove(s);
+      blocker.deleteSync();
+
+      final again = await fresh();
+      expect((again.apiKey, again.about), (key, 'Tainan'));
+      expect(leaked(), isFalse);
+    });
+
+    test('when the app was killed after writing the file', () async {
+      oldDb({'apiKey': key});
+      File('$dir/claude_api_key').writeAsStringSync(key);
+      expect((await fresh()).apiKey, key);
+      expect(leaked(), isFalse);
+    });
+  });
+
+  test('an interrupted dictionary copy is never taken for a valid one', () async {
+    final copy = File('$dir/dict.db')..writeAsBytesSync(List.filled(100, 7)); // another version's
+    final blocker = Directory('$dir/dict.db.tmp')..createSync();
+    await expectLater(Store().load(dir: dir), throwsA(isA<FileSystemException>()));
+    expect(copy.readAsBytesSync(), List.filled(100, 7)); // nothing half-written in its place
+    blocker.deleteSync();
+    expect((await fresh()).words, isNotEmpty);
+    expect(copy.lengthSync(), File('assets/dict.db').lengthSync());
   });
 
   test('example sentences, chosen for the word or found by search', () async {
@@ -181,6 +260,37 @@ void main() {
     }
   });
 
+  test('wrong answers follow the same rules as computed the slow way', () async {
+    final s = await fresh();
+    String core(String fr) => plain(fr.split(';').first.replaceAll(RegExp(r'\(.*?\)'), '').trim());
+    final pool = s.words.take(300).toList();
+    for (final (i, w) in pool.indexed) {
+      final others =
+          pool
+              .where(
+                (o) =>
+                    o.hanzi != w.hanzi &&
+                    plain(o.roman) != plain(w.roman) &&
+                    core(o.fr) != core(w.fr) &&
+                    !o.fr.contains(w.fr) &&
+                    !w.fr.contains(o.fr),
+              )
+              .toList()
+            ..shuffle(Random(i));
+      int rank(Word o) =>
+          (o.hanzi.length == w.hanzi.length ? 0 : 3) +
+          (o.tag == w.tag ? 0 : 1) -
+          (o.hanzi.split('').any(w.hanzi.contains) ? 1 : 0);
+      others.sort((a, b) => rank(a).compareTo(rank(b)));
+      final expected = <Word>[];
+      for (final o in others) {
+        if (expected.length < 3 && !expected.any((p) => core(p.fr) == core(o.fr))) expected.add(o);
+      }
+      final ex = makeExercise(w, Kind.recall, pool, Random(i))!;
+      expect({for (final o in ex.options) o.word}, {w, ...expected}, reason: w.hanzi);
+    }
+  });
+
   test('every word of the deck has pinyin the app can split into syllables', () async {
     final s = await fresh();
     final bad = [
@@ -203,6 +313,35 @@ void main() {
     applyGrade(w, Grade.again, now);
     expect((w.interval, w.reps, w.lapses), (0, 0, 1));
     expect(w.due, now.add(const Duration(minutes: 1)));
+  });
+
+  test('a missed word is weak until mastered again', () {
+    final w = Word('man', '吃', 'chī', 'Manger', 'Verbes');
+    applyGrade(w, Grade.good, DateTime(2026));
+    expect(w.weak, isFalse);
+    applyGrade(w, Grade.again, w.due!);
+    expect(w.weak, isTrue);
+    while (!w.mastered) {
+      expect(w.weak, isTrue);
+      applyGrade(w, Grade.good, w.due!);
+    }
+    expect((w.weak, w.lapses), (false, 1)); // the count stays: the reminder sorts by it
+    applyGrade(w, Grade.again, w.due!);
+    expect(w.weak, isTrue);
+  });
+
+  test('intervals in French', () {
+    expect([0.0, 0.25, 3.0, 60.0, 365.0, 511.0, 730.0, 912.5, 3650.0].map(formatInterval), [
+      '1 min',
+      '6 h',
+      '3 j',
+      '2 mois',
+      '1 an',
+      '1,4 an',
+      '2 ans',
+      '2,5 ans',
+      '10 ans',
+    ]);
   });
 
   test('SRS reviews ahead of time grow from the elapsed time', () {
@@ -228,7 +367,7 @@ void main() {
     );
     expect(d.map((w) => w.key), ['man:市場', 'man:捷運站']); // no course for hok: skipped
     expect(d.last.roman, 'jiéyùn zhàn');
-    expect(d.first.tag, 'Assistant IA');
+    expect(d.first.tag, 'Assistant');
     expect(() => Store.parseDeck('pas de json', lang: 'man'), throwsFormatException);
   });
 
@@ -236,6 +375,16 @@ void main() {
     const reply = '```json\n[{"hanzi":"市場","fr":"marché"},{"erreur":"了 après le complément"},{"erreur":" "}]\n```';
     expect(Store.parsePatterns(reply), ['了 après le complément']);
     expect(Store.parseDeck(reply, lang: 'man').map((w) => w.hanzi), ['市場']);
+  });
+
+  test('words and errors are read from every JSON block, whatever other brackets surround them', () {
+    const reply =
+        'Bonjour [nǐ hǎo] ! [1] Voici [les "mots] :\n```json\n'
+        '[{"hanzi":"市場","fr":"marché [couvert]"}]\n```\nEt [note] :\n```json\n'
+        '[{"erreur":"dire \\"了]\\" trop tôt"}, {"hanzi":"捷運站","fr":"station"}]\n``` [fin]';
+    expect(Store.parseDeck(reply, lang: 'man').map((w) => w.hanzi), ['市場', '捷運站']);
+    expect(Store.parsePatterns(reply), ['dire "了]" trop tôt']);
+    expect(() => Store.parseDeck('[nǐ hǎo] [{oups}]', lang: 'man'), throwsFormatException);
   });
 
   test('segment splits a sentence into the longest deck words', () async {
@@ -270,6 +419,7 @@ void main() {
   test('plain strips tones, accents, apostrophes and spaces for search', () {
     expect(plain("Zǎo'ān Métro"), 'zaoanmetro');
     expect(plain('nǚ xièxie'), 'nuxiexie');
+    expect(plain('L’Été-là e\u0301 ㄋㄧˇ'), 'letelaeㄋㄧˇ');
   });
 
   test('the Korean course: its deck, polite phrases first, no tone exercise', () async {

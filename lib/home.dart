@@ -163,6 +163,17 @@ class _TodayCard extends StatelessWidget {
   }
 }
 
+final _unitViews = Expando<_UnitView>();
+
+/// The unit's view, the same instance while nothing it shows has changed, so Flutter skips its
+/// subtree ([Unit.learned] only grows, so an equal count means the same words).
+_UnitView _unitView(Unit u, Lesson? current) {
+  final here = current?.unit == u ? current : null;
+  final old = _unitViews[u];
+  if (old != null && old.learned == u.learned && old.current == here) return old;
+  return _unitViews[u] = _UnitView(u, current: here, learned: u.learned);
+}
+
 /// A part of the course ('Les essentiels', 'Niveau 1 · Débutant'), open when it holds the
 /// next lesson.
 class _Section extends StatelessWidget {
@@ -193,16 +204,17 @@ class _Section extends StatelessWidget {
         title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: Text('$learned / $size mots'),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        children: [for (final u in units) _UnitView(u, current: current)],
+        children: [for (final u in units) _unitView(u, current)],
       ),
     );
   }
 }
 
 class _UnitView extends StatelessWidget {
-  const _UnitView(this.unit, {required this.current});
+  const _UnitView(this.unit, {required this.current, required this.learned});
   final Unit unit;
-  final Lesson? current;
+  final Lesson? current; // the next lesson, when it's in this unit
+  final int learned;
 
   @override
   Widget build(BuildContext context) {
@@ -216,7 +228,7 @@ class _UnitView extends StatelessWidget {
           Row(
             children: [
               Expanded(child: Text(unit.name, style: tt.titleSmall)),
-              Text('${unit.learned}/${unit.size}', style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
+              Text('$learned/${unit.size}', style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
             ],
           ),
           const SizedBox(height: 8),

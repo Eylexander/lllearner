@@ -27,9 +27,6 @@ class Exercise {
   final List<Option> options;
 }
 
-/// The first sense without notes: 'Bonjour (le matin) ; salut' → 'bonjour'.
-String _core(String fr) => plain(fr.split(';').first.replaceAll(RegExp(r'\(.*?\)'), '').trim());
-
 /// Words to draw wrong answers from: the given ones, words already learned, and the
 /// words next to [targets] in the course (same level) — never the whole deck, so a
 /// beginner isn't shown advanced vocabulary.
@@ -53,15 +50,14 @@ Exercise? makeExercise(Word w, Kind kind, List<Word> pool, Random rng, {Set<Word
     if (wrong.length < 3) return null;
     return Exercise(w, kind, [Option(w.roman, word: w, correct: true), for (final r in wrong) Option(r)]..shuffle(rng));
   }
-  final core = _core(w.fr), sound = plain(w.roman);
   final others =
       pool
           .where(
             (o) =>
                 o.lang == w.lang &&
                 o.hanzi != w.hanzi &&
-                plain(o.roman) != sound &&
-                _core(o.fr) != core &&
+                o.sound != w.sound &&
+                o.core != w.core &&
                 !o.fr.contains(w.fr) &&
                 !w.fr.contains(o.fr),
           )
@@ -75,11 +71,11 @@ Exercise? makeExercise(Word w, Kind kind, List<Word> pool, Random rng, {Set<Word
       (o.hanzi.length == w.hanzi.length ? 0 : 3) +
       (o.tag == w.tag ? 0 : 1) -
       (o.hanzi.split('').any(w.hanzi.contains) ? 1 : 0);
-  others.sort((a, b) => rank(a).compareTo(rank(b)));
+  final ranked = [for (final o in others) (rank(o), o)]..sort((a, b) => a.$1.compareTo(b.$1));
   final picked = <Word>[];
-  for (final o in others) {
+  for (final (_, o) in ranked) {
     if (picked.length == 3) break;
-    if (picked.any((p) => p.hanzi == o.hanzi || _core(p.fr) == _core(o.fr))) continue;
+    if (picked.any((p) => p.hanzi == o.hanzi || p.core == o.core)) continue;
     picked.add(o);
   }
   if (picked.length < 3) return null;
@@ -219,7 +215,12 @@ class _ExerciseViewState extends State<ExerciseView> {
           curve: Curves.easeOut,
           child: picked == null
               ? const SizedBox(width: double.infinity)
-              : _Feedback(ex, picked!.correct, widget.onDone, unknown: picked == _dunno),
+              // Read out by screen readers as it appears.
+              : Semantics(
+                  container: true,
+                  liveRegion: true,
+                  child: _Feedback(ex, picked!.correct, widget.onDone, unknown: picked == _dunno),
+                ),
         ),
       ],
     );
@@ -267,9 +268,9 @@ class _OptionTile extends StatelessWidget {
     final detail = w == null
         ? null
         : switch (kind) {
-            Kind.recall => '${w.roman} · ${w.fr}',
+            Kind.recall => '${pronLine(w)} · ${w.fr}',
             Kind.tones => w.fr,
-            _ => '${w.hanzi} · ${w.roman}',
+            _ => '${w.hanzi} · ${pronLine(w)}',
           };
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
@@ -298,7 +299,12 @@ class _OptionTile extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (state != null) Icon(state! ? Icons.check_circle : Icons.cancel, color: border),
+                if (state != null)
+                  Icon(
+                    state! ? Icons.check_circle : Icons.cancel,
+                    color: border,
+                    semanticLabel: state! ? 'Bonne réponse' : 'Mauvaise réponse',
+                  ),
               ],
             ),
           ),
@@ -336,15 +342,16 @@ class _Feedback extends StatelessWidget {
                 children: [
                   Icon(correct ? Icons.check_circle : Icons.info, color: fg),
                   const SizedBox(width: 8),
-                  Text(
-                    correct
-                        ? 'Bien joué !'
-                        : unknown
-                        ? 'La réponse était'
-                        : 'Pas tout à fait',
-                    style: tt.titleLarge?.copyWith(color: fg, fontWeight: FontWeight.w700),
+                  Expanded(
+                    child: Text(
+                      correct
+                          ? 'Bien joué !'
+                          : unknown
+                          ? 'La bonne réponse :'
+                          : 'Pas tout à fait',
+                      style: tt.titleLarge?.copyWith(color: fg, fontWeight: FontWeight.w700),
+                    ),
                   ),
-                  const Spacer(),
                   IconButton(
                     tooltip: 'Réécouter',
                     onPressed: () => play(w),
@@ -360,7 +367,7 @@ class _Feedback extends StatelessWidget {
                       text: w.hanzi,
                       style: script(20, color: fg, weight: FontWeight.w600),
                     ),
-                    TextSpan(text: '  ${w.roman}\n${w.fr}'),
+                    TextSpan(text: '  ${pronLine(w)}\n${w.fr}'),
                   ],
                 ),
               ),

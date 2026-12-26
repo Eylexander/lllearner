@@ -44,6 +44,13 @@ android {
         }
     }
 
+    // Native libraries compressed in the APK: a smaller download, unpacked at install.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         // Debug builds are signed with the local debug key, so they get their own package: installing one
         // over the published app (release key) would make flutter run uninstall it, with its progress.

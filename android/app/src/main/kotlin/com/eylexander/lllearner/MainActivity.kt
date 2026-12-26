@@ -43,6 +43,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(engine.dartExecutor.binaryMessenger, "lllearner/android").setMethodCallHandler { call, result ->
             when (call.method) {
                 "openTtsSettings" -> result.success(openTtsSettings())
+                "noBackupDir" -> result.success(noBackupFilesDir.path) // for the API key (lib/store.dart)
                 "setReminder" -> {
                     val on = call.argument<Boolean>("on")!!
                     Reminder.set(this, on, call.argument<Int>("minutes")!!, call.argument<String>("db")!!)

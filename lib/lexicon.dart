@@ -89,7 +89,7 @@ class _LexiconTabState extends State<LexiconTab> {
                       return Padding(
                         padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
                         child: Text(
-                          '${list.length} mots · ${store.course.sources}',
+                          '${list.length} mot${list.length > 1 ? 's' : ''} · ${store.course.sources}',
                           style: tt.labelSmall?.copyWith(color: cs.outline),
                         ),
                       );

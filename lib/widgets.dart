@@ -311,15 +311,13 @@ void showStreakSheet(BuildContext context) => showModalBottomSheet(
           children: [
             Icon(Icons.local_fire_department, size: 56, color: store.activeToday ? streak.color : cs.outline),
             Text(
-              store.streak == 0
-                  ? 'Pas encore de série'
-                  : '${store.streak} jour${store.streak > 1 ? 's' : ''} d’affilée',
+              store.streak == 0 ? 'Pas encore de série' : '${store.streak} jour${store.streak > 1 ? 's' : ''} de série',
               style: tt.headlineSmall,
             ),
             const SizedBox(height: 4),
             Text(
               store.activeToday
-                  ? 'Bravo, la série continue demain !'
+                  ? 'Bravo, à demain pour continuer la série !'
                   : 'Faites une leçon, une révision ou un quiz aujourd’hui pour l’entretenir.',
               textAlign: TextAlign.center,
               style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),

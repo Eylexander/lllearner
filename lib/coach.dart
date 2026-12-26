@@ -58,7 +58,7 @@ Future<void> askAssistant(String task) async {
   await Clipboard.setData(ClipboardData(text: prompt));
   messenger.currentState
     ?..hideCurrentSnackBar()
-    ..showSnackBar(const SnackBar(content: Text('Assistant IA introuvable — message copié')));
+    ..showSnackBar(const SnackBar(content: Text('App Claude introuvable : message copié')));
   await SharePlus.instance.share(ShareParams(text: prompt));
 }
 
@@ -86,7 +86,9 @@ class _CoachTabState extends State<CoachTab> {
     ..showSnackBar(SnackBar(content: Text(msg)));
 
   void import() {
-    _snack(importDeck(deck.text));
+    final (:ok, :message) = importDeck(deck.text);
+    _snack(message);
+    if (!ok) return;
     deck.clear();
     FocusScope.of(context).unfocus();
   }
@@ -104,10 +106,10 @@ class _CoachTabState extends State<CoachTab> {
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
             store.apiKey.isEmpty
-                ? 'Choisissez une activité : l’assistant IA s’ouvre avec un message prêt, qui contient votre profil (mots '
+                ? 'Choisissez une activité : l’assistant s’ouvre avec un message prêt, qui contient votre profil (mots '
                       'difficiles, erreurs récentes). Pour récupérer de nouveaux mots, partagez ensuite la réponse de '
                       'l’assistant vers LLLearner. Avec une clé API Claude (réglages), tout se passe dans l’app.'
-                : 'Choisissez une activité : Claude répond ici, à partir de votre profil (ce que vous écrivez ci-dessous, '
+                : 'Choisissez une activité : l’assistant répond ici, à partir de votre profil (ce que vous écrivez ci-dessous, '
                       'mots difficiles, erreurs récentes). Les nouveaux mots qu’il propose deviennent vos prochaines leçons.',
             style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
           ),
@@ -122,12 +124,8 @@ class _CoachTabState extends State<CoachTab> {
             hintText: 'Pourquoi vous apprenez, vos centres d’intérêt, votre métier, un voyage prévu…',
             border: OutlineInputBorder(),
           ),
-          // Saved without notifying: a rebuild of the tab would reset the field.
-          onChanged: (v) => store.about = v,
-          onTapOutside: (_) {
-            FocusScope.of(context).unfocus();
-            store.set(() {});
-          },
+          onChanged: store.setAbout,
+          onTapOutside: (_) => FocusScope.of(context).unfocus(),
         ),
         const SizedBox(height: 16),
         if (store.patterns.isNotEmpty) ...[
@@ -138,7 +136,7 @@ class _CoachTabState extends State<CoachTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('Erreurs à travailler', style: tt.titleMedium),
-                  Text('Notées par l’assistant IA pendant vos séances', style: tt.bodySmall),
+                  Text('Notées par l’assistant pendant vos séances', style: tt.bodySmall),
                   for (final p in store.patterns)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
@@ -272,7 +270,7 @@ class _CoachTabState extends State<CoachTab> {
                     );
                   },
                   icon: const Icon(Icons.send),
-                  label: Text(store.apiKey.isEmpty ? 'Envoyer à l’assistant IA' : 'Envoyer à Claude'),
+                  label: const Text('Envoyer à l’assistant'),
                 ),
               ],
             ),
@@ -291,14 +289,14 @@ class _CoachTabState extends State<CoachTab> {
                     Icon(Icons.download, color: cs.onSecondaryContainer),
                     const SizedBox(width: 12),
                     Text(
-                      'Importer les mots de l’assistant IA',
+                      'Importer les mots de l’assistant',
                       style: tt.titleMedium?.copyWith(color: cs.onSecondaryContainer),
                     ),
                   ],
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Le plus simple : dans l’assistant IA, partagez la réponse vers LLLearner. Sinon, collez-la ici. Les mots '
+                  'Le plus simple : dans l’app Claude, partagez la réponse vers LLLearner. Sinon, collez-la ici. Les mots '
                   'importés deviennent vos prochaines leçons.',
                   style: tt.bodySmall?.copyWith(color: cs.onSecondaryContainer),
                 ),

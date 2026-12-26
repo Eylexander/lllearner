@@ -395,10 +395,10 @@ class _Done extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    s.practice
+                    learned.isEmpty
                         ? '$pct % de bonnes réponses'
                         : '${learned.length} mot${learned.length > 1 ? 's' : ''} appris · $pct % de bonnes réponses\n'
-                              'Ils reviendront dans vos révisions au bon moment.',
+                              '${learned.length > 1 ? 'Ils reviendront' : 'Il reviendra'} dans vos révisions au bon moment.',
                     textAlign: TextAlign.center,
                     style: tt.bodyLarge?.copyWith(color: cs.onSurfaceVariant),
                   ),

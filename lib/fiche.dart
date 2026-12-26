@@ -41,7 +41,7 @@ class LessonFiche extends StatelessWidget {
             child: Text(
               'Fiche de leçon : lisez et écoutez chaque mot avant le quiz. Touchez '
               '${store.course.hasCharacters ? 'un caractère pour voir comment il est formé, et ' : ''}'
-              'un mot des exemples pour le décortiquer.',
+              'un mot des exemples pour voir son sens et sa prononciation.',
               style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
             ),
           ),
@@ -89,7 +89,7 @@ class LessonFiche extends StatelessWidget {
             style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
             onPressed: () => askAssistant(_explain),
             icon: const Icon(Icons.auto_awesome_outlined),
-            label: const Text('Explication complète par l’assistant IA'),
+            label: const Text('Explication complète par l’assistant'),
           ),
         ],
       ),

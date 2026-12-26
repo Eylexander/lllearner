@@ -100,14 +100,14 @@ class SettingsPage extends StatelessWidget {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _showVoices(context),
             ),
-            header('Assistant IA'),
+            header('Assistant'),
             ListTile(
               leading: const Icon(Icons.key),
               title: const Text('Clé API Claude'),
               subtitle: Text(
                 store.apiKey.isEmpty
                     ? 'Aucune : les activités s’ouvrent dans l’app Claude'
-                    : '…${store.apiKey.substring(store.apiKey.length - 4)} · Claude répond dans LLLearner',
+                    : '…${store.apiKey.substring(store.apiKey.length - 4)} · l’assistant répond dans LLLearner',
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _editKey(context),
@@ -269,7 +269,7 @@ void _showVoices(BuildContext context) {
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
-                  child: Text('Voix ${store.course.native}', style: Theme.of(context).textTheme.titleLarge),
+                  child: Text('Voix ${store.course.voiceName}', style: Theme.of(context).textTheme.titleLarge),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
@@ -351,10 +351,10 @@ class _VoiceTile extends StatelessWidget {
         ),
         title: Text(
           ok == null
-              ? 'Voix ${store.course.native}…'
+              ? 'Voix ${store.course.voiceName}…'
               : ok
-              ? 'Voix ${store.course.native} installée'
-              : 'Voix ${store.course.native} introuvable',
+              ? 'Voix ${store.course.voiceName} installée'
+              : 'Voix ${store.course.voiceName} introuvable',
         ),
         subtitle: Text(
           ok == false
@@ -423,5 +423,5 @@ Future<void> _editKey(BuildContext context) async {
       ),
     ),
   );
-  if (key != null) store.set(() => store.apiKey = key);
+  if (key != null) await store.setApiKey(key);
 }

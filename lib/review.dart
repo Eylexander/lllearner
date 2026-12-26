@@ -39,10 +39,7 @@ class ReviewTab extends StatelessWidget {
     final mastered = learned.where((w) => w.mastered).length;
     final forecast = store.forecast();
     final peak = forecast.fold(1, (a, b) => a > b ? a : b);
-    final soonest = learned
-        .where((w) => w.due!.isAfter(DateTime.now()))
-        .map((w) => w.due!)
-        .fold<DateTime?>(null, (a, b) => a == null || b.isBefore(a) ? b : a);
+    final soonest = store.ahead(1).firstOrNull?.due;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
@@ -102,8 +99,8 @@ class ReviewTab extends StatelessWidget {
         Card(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
-            child: SizedBox(
-              height: 120,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 120), // taller with large text
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -123,7 +120,10 @@ class ReviewTab extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 6),
-                          Text(_day(i), style: tt.labelSmall),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(_day(i), style: tt.labelSmall),
+                          ),
                         ],
                       ),
                     ),
@@ -144,7 +144,7 @@ class ReviewTab extends StatelessWidget {
                   children: [
                     Icon(Icons.lightbulb_outline, color: cs.tertiary),
                     const SizedBox(width: 8),
-                    Text('Comment noter une carte', style: tt.titleSmall),
+                    Expanded(child: Text('Comment noter une carte', style: tt.titleSmall)),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -205,7 +205,10 @@ class _Stat extends StatelessWidget {
                 '$value',
                 style: tt.headlineSmall?.copyWith(color: color, fontWeight: FontWeight.w700),
               ),
-              Text(label, style: tt.labelMedium),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(label, style: tt.labelMedium),
+              ),
             ],
           ),
         ),
@@ -333,7 +336,11 @@ class _ReviewSessionState extends State<ReviewSession> {
                                           icon: const Icon(Icons.volume_up_rounded),
                                         ),
                                         const Divider(height: 32),
-                                        Text(w.fr, textAlign: TextAlign.center, style: tt.headlineSmall),
+                                        Semantics(
+                                          container: true,
+                                          liveRegion: true, // read out when the card is turned
+                                          child: Text(w.fr, textAlign: TextAlign.center, style: tt.headlineSmall),
+                                        ),
                                         if (example != null) ...[
                                           const SizedBox(height: 20),
                                           ExampleTile(example, highlight: w.hanzi),
@@ -349,10 +356,10 @@ class _ReviewSessionState extends State<ReviewSession> {
                 ),
               ),
               const SizedBox(height: 16),
-              SizedBox(
-                height: 64,
+              IntrinsicHeight(
                 child: revealed
                     ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           for (final (g, label, bg, fg) in [
                             (Grade.again, 'Encore', cs.errorContainer, cs.onErrorContainer),
@@ -375,7 +382,10 @@ class _ReviewSessionState extends State<ReviewSession> {
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                      FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                      ),
                                       Text(
                                         formatInterval(nextInterval(w, g, DateTime.now())),
                                         style: tt.labelSmall?.copyWith(color: fg),

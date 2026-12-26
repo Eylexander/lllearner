@@ -13,6 +13,7 @@ class Course {
     required this.tagline,
     required this.tts,
     required this.voice,
+    required this.voiceName,
     required this.locale,
     required this.romanization,
     required this.hasZhuyin,
@@ -36,6 +37,7 @@ class Course {
   final String tagline;
   final String tts; // TTS voice locale
   final String voice; // its name in Android's TTS settings
+  final String voiceName; // after « Voix »: 'coréenne'
   final Locale locale; // for glyph variants (traditional, Taiwan forms)
   final String romanization; // 'pinyin'
   final bool hasZhuyin;
@@ -58,6 +60,13 @@ class Course {
 
   /// Shown before the first lesson's words: how the language works.
   final List<Tip> tips;
+
+  /// Whether a TTS voice's [locale] is the course's language and region (zh-TW matches cmn_TW, zh-Hant-TW).
+  bool speaks(String locale) {
+    const alias = {'cmn': 'zh', 'zho': 'zh', 'chi': 'zh', 'kor': 'ko'};
+    final v = locale.toLowerCase().replaceAll('_', '-').split('-'), t = tts.toLowerCase().split('-');
+    return (alias[v.first] ?? v.first) == t.first && v.skip(1).contains(t[1]);
+  }
 }
 
 /// A short explanation with examples the learner can listen to.
@@ -76,6 +85,7 @@ const courses = [
     tagline: 'Caractères traditionnels, pinyin et zhuyin, vocabulaire de Taipei',
     tts: 'zh-TW',
     voice: 'Chinois (Taïwan)',
+    voiceName: 'chinoise de Taïwan',
     locale: Locale('zh', 'TW'),
     romanization: 'pinyin',
     hasZhuyin: true,
@@ -91,7 +101,7 @@ const courses = [
     claude:
         'le mandarin de Taïwan (華語 : caractères traditionnels, pinyin avec tons et zhuyin, '
         'vocabulaire et prononciation de Taïwan, pas de Chine continentale)',
-    greetings: [('早安', 'zǎo’ān', 'Bonjour'), ('午安', 'wǔ’ān', 'Bon après-midi'), ('晚安', 'wǎn’ān', 'Bonsoir')],
+    greetings: [('早安', 'zǎo’ān', 'Bonjour'), ('午安', 'wǔ’ān', 'Bonjour (l’après-midi)'), ('晚安', 'wǎn’ān', 'Bonsoir')],
     scenarios: {
       'Marché de nuit': 'au marché de nuit (je commande à manger)',
       'Boutique de thé': 'dans une boutique de bubble tea (je commande, sucre et glaçons)',
@@ -124,6 +134,7 @@ const courses = [
     tagline: 'Hangeul, romanisation officielle, coréen standard de Séoul',
     tts: 'ko-KR',
     voice: 'Coréen (Corée du Sud)',
+    voiceName: 'coréenne',
     locale: Locale('ko', 'KR'),
     romanization: 'romanisation',
     hasZhuyin: false,

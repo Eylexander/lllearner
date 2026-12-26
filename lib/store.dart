@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart' hide Row;
 import 'package:sqlite3/sqlite3.dart' as sql show Row;
 
+import 'audio.dart' show android;
 import 'course.dart';
 
 /// A word of a course's deck: characters, romanization (pinyin), French gloss, and its
@@ -23,11 +24,15 @@ class Word {
   int reps = 0, lapses = 0;
   DateTime? due; // null = not learned yet
   late final String searchKey = plain('$roman $zhuyin $fr $tag');
+  late final String sound = plain(roman);
+
+  /// The first sense without notes: 'Bonjour (le matin) ; salut' → 'bonjour'.
+  late final String core = plain(fr.split(';').first.replaceAll(RegExp(r'\(.*?\)'), '').trim());
 
   String get key => '$lang:$hanzi';
   bool get isNew => due == null;
   bool get mastered => interval >= 21;
-  bool get weak => !isNew && (lapses > 0 || ease < 2.3);
+  bool get weak => !isNew && !mastered && (lapses > 0 || ease < 2.3);
 
   /// '3 · Élémentaire' → 3; themed essentials and imports → 0.
   int get level => int.tryParse(tag.split(' ').first) ?? 0;
@@ -72,15 +77,14 @@ void applyGrade(Word w, Grade g, DateTime now) {
   w.due = now.add(Duration(minutes: (next * 1440).round()));
 }
 
-String formatInterval(double d) => d == 0
-    ? '1 min'
-    : d < 1
-    ? '${(d * 24).round()} h'
-    : d < 30
-    ? '${d.round()} j'
-    : d < 365
-    ? '${(d / 30).round()} mois'
-    : '${(d / 365).toStringAsFixed(1)} an';
+String formatInterval(double d) {
+  if (d == 0) return '1 min';
+  if (d < 1) return '${(d * 24).round()} h';
+  if (d < 30) return '${d.round()} j';
+  if (d < 365) return '${(d / 30).round()} mois';
+  final years = (d * 10 / 365).round() / 10;
+  return '${'$years'.replaceFirst('.0', '').replaceFirst('.', ',')} an${years < 2 ? '' : 's'}';
+}
 
 typedef Example = ({String hanzi, String roman, String fr});
 
@@ -135,12 +139,14 @@ enum Pron { pinyin, zhuyin, both }
 ///   recopied when assets/dict.version changes;
 /// - user.db: progress(key, …) one row per learned word, imported (words from Claude),
 ///   meta('state' → JSON: course, settings, mistakes, streak and daily counters).
+/// The API key is a file of its own, where Android's backup doesn't go.
 /// The current course's deck is held in memory; example sentences are queried on demand.
 class Store extends ChangeNotifier {
   static const lessonSize = 6, lessonsPerUnit = 8;
 
   late final Database dict, _db;
   late final String userDb; // its path, for the reminder that reads it from Kotlin
+  late final File _keyFile;
   Course course = courses.first;
   final Map<String, List<Word>> _decks = {};
   final Map<String, Word> _byKey = {};
@@ -159,10 +165,11 @@ class Store extends ChangeNotifier {
   bool toneColors = true;
   bool hints = true; // pronunciation shown in exercises
   double speechRate = 0.42;
-  Map<String, String>? voice; // {name, locale} of the chosen TTS voice; null = the engine's default
+  Map<String, Map<String, String>> _voices = {}; // per course
   bool reminder = false; // daily notification (Reminder.kt)
   int reminderAt = 19 * 60; // minutes after midnight
-  String apiKey = ''; // Claude API key (console.anthropic.com); empty = hand prompts to the Claude app
+  String apiKey = ''; // Claude API key (console.anthropic.com), see setApiKey; empty = hand prompts to the Claude app
+  bool _keyInFile = false; // until then, the key stays in the state JSON of older versions
   String about = ''; // the learner's own words: why they learn, interests, level (sent to Claude)
   ThemeMode themeMode = ThemeMode.system;
   bool dynamicColor = true;
@@ -173,6 +180,7 @@ class Store extends ChangeNotifier {
 
   /// [dir] is for tests (a temp dir); the app uses its support directory.
   Future<void> load({String? dir}) async {
+    _keyFile = File('${dir ?? await android.invokeMethod<String>('noBackupDir')}/claude_api_key');
     dir ??= (await getApplicationSupportDirectory()).path;
     dict = await _openDict(dir);
     userDb = '$dir/user.db';
@@ -194,6 +202,7 @@ class Store extends ChangeNotifier {
     } else {
       _read(jsonDecode(state['v']) as Map, onboarded: true);
     }
+    await _upgrade();
     _loadDeck(course.id);
     _refresh();
   }
@@ -221,7 +230,12 @@ class Store extends ChangeNotifier {
     toneColors = j['toneColors'] ?? true;
     hints = j['hints'] ?? true;
     speechRate = (j['speechRate'] as num?)?.toDouble() ?? 0.42;
-    voice = (j['voice'] as Map?)?.cast<String, String>();
+    _voices = {for (final MapEntry(:key, :value) in (j['voices'] as Map? ?? {}).entries) key: Map.from(value)};
+    // Older versions had one voice for every course: it goes to the one it speaks.
+    if (j['voice'] case final Map v) {
+      final owner = courses.where((c) => c.speaks('${v['locale']}')).firstOrNull;
+      if (owner != null) _voices.putIfAbsent(owner.id, () => Map.from(v));
+    }
     reminder = j['reminder'] ?? false;
     reminderAt = j['reminderAt'] ?? 19 * 60;
     apiKey = j['apiKey'] ?? '';
@@ -231,13 +245,50 @@ class Store extends ChangeNotifier {
     seed = j['seed'] ?? 0;
   }
 
+  /// Once per user.db (its user_version): moves the API key out of it, into a file Android doesn't
+  /// back up, then rewrites the database so no page or WAL frame still holds the key. Whatever fails
+  /// is tried again at the next launch; the key leaves the state JSON only once its file is written.
+  Future<void> _upgrade() async {
+    try {
+      if (_keyFile.existsSync()) {
+        apiKey = _keyFile.readAsStringSync();
+      } else if (apiKey.isNotEmpty) {
+        await _replace(_keyFile, utf8.encode(apiKey));
+      }
+      _keyInFile = true;
+      if (_db.userVersion > 0) return;
+      _db.execute("UPDATE imported SET tag = 'Assistant' WHERE tag = 'Assistant IA'");
+      _saveMeta();
+      _db
+        ..execute('PRAGMA temp_store = MEMORY') // Android has no temp directory for SQLite
+        ..execute('VACUUM');
+      if (_db.select('PRAGMA wal_checkpoint(TRUNCATE)').first['busy'] == 0) _db.userVersion = 1;
+    } on FileSystemException catch (e) {
+      debugPrint('$e');
+    } on SqliteException catch (e) {
+      debugPrint('$e');
+    }
+  }
+
+  Future<void> setApiKey(String key) async {
+    await _replace(_keyFile, utf8.encode(key));
+    _keyInFile = true;
+    set(() => apiKey = key);
+  }
+
+  /// Writes [file] whole or not at all, even if the app is killed meanwhile.
+  static Future<void> _replace(File file, List<int> bytes) async {
+    await file.parent.create(recursive: true);
+    final tmp = await File('${file.path}.tmp').writeAsBytes(bytes, flush: true);
+    await tmp.rename(file.path);
+  }
+
   static Future<Database> _openDict(String dir) async {
     final version = int.parse((await rootBundle.loadString('assets/dict.version')).trim());
     final file = File('$dir/dict.db');
     if (_userVersion(file) != version) {
       final data = await rootBundle.load('assets/dict.db');
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), flush: true);
+      await _replace(file, data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
     }
     return sqlite3.open(file.path, mode: OpenMode.readOnly);
   }
@@ -276,7 +327,7 @@ class Store extends ChangeNotifier {
             w['roman'] ?? '',
             w['zhuyin'] ?? '',
             w['fr'],
-            w['tag'] ?? 'Assistant IA',
+            w['tag'] ?? 'Assistant',
             -i,
           ]);
         }
@@ -343,7 +394,7 @@ class Store extends ChangeNotifier {
         lessons[lessons.length - 2].addAll(lessons.removeLast());
       }
       final (section, title) = w.imported
-          ? ('Vos mots de l’assistant IA', w.tag)
+          ? ('Vos mots de l’assistant', w.tag)
           : w.level == 0
           ? ('Les essentiels', w.tag)
           : ('Niveau ${w.tag}', w.tag.substring(w.tag.indexOf(' · ') + 3));
@@ -381,6 +432,16 @@ class Store extends ChangeNotifier {
     _saveMeta();
     if (appearance) this.appearance.value++;
     notifyListeners();
+  }
+
+  /// {name, locale} of the TTS voice chosen for the course; null = the engine's default.
+  Map<String, String>? get voice => _voices[course.id];
+  set voice(Map<String, String>? v) => v == null ? _voices.remove(course.id) : _voices[course.id] = v;
+
+  /// Saved as it's typed, without rebuilding the UI: nothing else shows it.
+  void setAbout(String text) {
+    about = text;
+    _saveMeta();
   }
 
   /// Adds words not already known, first in their deck so they're the next ones taught.
@@ -650,10 +711,10 @@ class Store extends ChangeNotifier {
       'toneColors': toneColors,
       'hints': hints,
       'speechRate': speechRate,
-      'voice': voice,
+      'voices': _voices,
       'reminder': reminder,
       'reminderAt': reminderAt,
-      'apiKey': apiKey,
+      if (!_keyInFile) 'apiKey': apiKey,
       'about': about,
       'themeMode': themeMode.name,
       'dynamicColor': dynamicColor,
@@ -661,52 +722,73 @@ class Store extends ChangeNotifier {
     }),
   ]);
 
-  /// Extracts the first JSON array from a pasted Claude reply (code fences and prose
-  /// around it are ignored). Entries without hanzi or fr are skipped, and so are entries
-  /// in a language that isn't a course; lang defaults to [lang].
+  /// The words of a pasted Claude reply's JSON. Entries without hanzi or fr are skipped, and so
+  /// are entries in a language that isn't a course; lang defaults to [lang].
   static List<Word> parseDeck(String text, {required String lang}) {
     String str(Object? v) => v is String ? v : '';
     return [
-      for (final m in _jsonArray(text))
+      for (final m in _jsonObjects(text))
         if (m['hanzi'] is String && m['fr'] is String && (m['lang'] == null || courses.any((c) => c.id == m['lang'])))
           Word(
             m['lang'] ?? lang,
             m['hanzi'],
             str(m['roman'] ?? m['pinyin']),
             m['fr'],
-            m['tag'] is String ? m['tag'] : 'Assistant IA',
+            m['tag'] is String ? m['tag'] : 'Assistant',
             zhuyin: str(m['zhuyin']),
           ),
     ];
   }
 
-  /// The `{"erreur": "…"}` entries of the same array: recurring errors Claude noticed.
+  /// The `{"erreur": "…"}` entries of the same JSON: recurring errors Claude noticed.
   static List<String> parsePatterns(String text) => [
-    for (final m in _jsonArray(text))
+    for (final m in _jsonObjects(text))
       if (m['erreur'] case final String e when e.trim().isNotEmpty) e.trim(),
   ];
 
-  static Iterable<Map> _jsonArray(String text) {
-    final s = text.indexOf('['), e = text.lastIndexOf(']');
-    if (s < 0 || e < s) throw const FormatException('aucun tableau JSON trouvé');
-    return (jsonDecode(text.substring(s, e + 1)) as List).whereType<Map>();
+  /// The objects of every JSON array in [text]; code fences, prose and other brackets ([nǐ hǎo])
+  /// are ignored.
+  static List<Map> _jsonObjects(String text) {
+    final out = <Map>[];
+    var end = 0;
+    for (final start in RegExp(r'\[\s*\{').allMatches(text)) {
+      if (start.start < end) continue; // inside the previous array
+      var depth = 0;
+      // Up to the matching ']'; strings are skipped whole, since they can hold brackets.
+      for (final t in RegExp(r'"[^"\\]*(?:\\.[^"\\]*)*"|[\[\]]').allMatches(text, start.start)) {
+        if (t[0] == '[') depth++;
+        if (t[0] == ']') depth--;
+        if (depth > 0) continue;
+        try {
+          out.addAll((jsonDecode(text.substring(start.start, t.end)) as List).whereType<Map>());
+          end = t.end;
+        } on FormatException {
+          // Not JSON: another array may follow.
+        }
+        break;
+      }
+    }
+    if (end == 0) throw const FormatException('aucun tableau JSON trouvé');
+    return out;
   }
 }
 
-/// Imports the vocabulary JSON from an AI assistant reply; returns a user-facing message.
-String importDeck(String text) {
+/// Imports the words and recurring errors of an assistant's reply: whether it had any, and a
+/// user-facing message.
+({bool ok, String message}) importDeck(String text) {
+  String s(int n) => n > 1 ? 's' : '';
   try {
     final list = Store.parseDeck(text, lang: store.course.id), errors = Store.parsePatterns(text);
-    final n = store.addWords(list);
+    final n = store.addWords(list), known = list.length - n;
     if (errors.isNotEmpty) store.addPatterns(errors);
     final msg = [
       if (list.isNotEmpty)
-        '$n mot(s) ajouté(s) au début du parcours${list.length > n ? ', ${list.length - n} déjà connu(s)' : ''}',
-      if (errors.isNotEmpty) '${errors.length} erreur(s) à travailler notée(s)',
+        '$n mot${s(n)} ajouté${s(n)} au début du parcours${known > 0 ? ', $known déjà connu${s(known)}' : ''}',
+      if (errors.isNotEmpty) '${errors.length} erreur${s(errors.length)} à travailler notée${s(errors.length)}',
     ].join(' · ');
-    return msg.isEmpty ? 'Aucun mot valide trouvé' : msg;
+    return (ok: msg.isNotEmpty, message: msg.isEmpty ? 'Aucun mot valide trouvé' : msg);
   } catch (_) {
-    return 'Aucun bloc de mots (JSON) trouvé dans la réponse de l’assistant IA';
+    return (ok: false, message: 'Aucun bloc de mots (JSON) trouvé dans la réponse de l’assistant');
   }
 }
 
@@ -730,9 +812,18 @@ const _tones = {
   'ç': 'c',
 };
 
+final _letters = {
+  for (final MapEntry(:key, :value) in _tones.entries)
+    for (final c in key.codeUnits) c: value.codeUnitAt(0),
+};
+
 /// Lowercase without tone marks, accents or hyphens, for search ('xiexie' finds xièxie).
 String plain(String s) {
-  var r = s.toLowerCase();
-  _tones.forEach((k, v) => k.split('').forEach((c) => r = r.replaceAll(c, v)));
-  return r.replaceAll(RegExp("[\\u0300-\\u036f'’ -]"), '');
+  final out = StringBuffer();
+  for (final c in s.toLowerCase().codeUnits) {
+    // Combining marks, and ' ’ space -
+    if (c >= 0x300 && c <= 0x36f || c == 0x27 || c == 0x2019 || c == 0x20 || c == 0x2d) continue;
+    out.writeCharCode(_letters[c] ?? c);
+  }
+  return out.toString();
 }

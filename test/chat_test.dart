@@ -16,9 +16,9 @@ void main() {
       () => replyText(401, {
         'error': {'message': 'invalid x-api-key'},
       }),
-      throwsA('invalid x-api-key'),
+      throwsA(startsWith('Clé API refusée')),
     );
-    expect(() => replyText(529, {}), throwsA('Erreur HTTP 529'));
+    expect(() => replyText(529, {}), throwsA(contains('surchargé')));
     expect(() => replyText(200, {'stop_reason': 'refusal', 'content': []}), throwsA(contains('refusé')));
   });
 }

@@ -7,8 +7,16 @@ import 'store.dart';
 
 /// The text of a Messages API response; throws a user-facing message on errors and refusals.
 String replyText(int status, Map body) {
-  if (status != 200) throw '${(body['error'] as Map?)?['message'] ?? 'Erreur HTTP $status'}';
-  if (body['stop_reason'] == 'refusal') throw 'Claude a refusé de répondre à cette demande';
+  if (status != 200) {
+    throw switch (status) {
+      401 || 403 => 'Clé API refusée : vérifiez-la dans les réglages',
+      429 => 'Trop de demandes : réessayez dans quelques instants',
+      529 => 'L’assistant est surchargé : réessayez dans quelques instants',
+      >= 500 => 'Panne du service de l’assistant : réessayez plus tard',
+      _ => 'Erreur $status de l’API : ${(body['error'] as Map?)?['message'] ?? 'sans détail'}',
+    };
+  }
+  if (body['stop_reason'] == 'refusal') throw 'L’assistant a refusé de répondre à cette demande';
   return [
     for (final b in body['content'] as List)
       if (b['type'] == 'text') b['text'],
@@ -42,8 +50,10 @@ Future<String> callClaude(List<Map<String, String>> messages) async {
     );
     final res = await req.close();
     return replyText(res.statusCode, jsonDecode(await res.transform(utf8.decoder).join()) as Map);
-  } on SocketException {
-    throw 'Pas de connexion à Internet';
+  } on IOException {
+    throw 'Connexion impossible : vérifiez votre accès à Internet';
+  } on FormatException {
+    throw 'Réponse illisible du service : réessayez dans quelques instants';
   } finally {
     http.close();
   }
@@ -92,7 +102,7 @@ class _ChatPageState extends State<ChatPage> {
       final imported = _import(text);
       if (imported != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(imported)));
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = e is String ? e : 'Une erreur est survenue : réessayez');
     }
     if (!mounted) return;
     setState(() => busy = false);
@@ -110,7 +120,7 @@ class _ChatPageState extends State<ChatPage> {
     } catch (_) {
       return null;
     }
-    return importDeck(text);
+    return importDeck(text).message;
   }
 
   void _reply() {
@@ -124,7 +134,7 @@ class _ChatPageState extends State<ChatPage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Claude')),
+      appBar: AppBar(title: const Text('Assistant')),
       body: Column(
         children: [
           Expanded(
@@ -173,7 +183,7 @@ class _ChatPageState extends State<ChatPage> {
                       onSubmitted: (_) => _reply(),
                     ),
                   ),
-                  IconButton(onPressed: _reply, icon: const Icon(Icons.send)),
+                  IconButton(tooltip: 'Envoyer', onPressed: _reply, icon: const Icon(Icons.send)),
                 ],
               ),
             ),
