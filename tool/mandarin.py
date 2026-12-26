@@ -137,6 +137,7 @@ def marked(numbered):
 def zhuyin(pinyin):
     from dragonmapper.transcriptions import pinyin_to_zhuyin
     z = pinyin_to_zhuyin(pinyin.lower().replace(' ', ''))  # keep ' : wǎn'ān, not wǎ-nān
+    z = z.replace('ㄧㄚˊi', 'ㄧㄞˊ')  # 崖 yái, which dragonmapper splits
     # Taiwan convention: neutral-tone dot before the syllable; erhua ㄦ untoned.
     return re.sub(r'(\S+)˙', r'˙\1', z).replace('˙ㄦ', 'ㄦ')
 
