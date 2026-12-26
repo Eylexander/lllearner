@@ -298,6 +298,7 @@ def main():
     parser.add_argument('--self-check', action='store_true', help='check the readings, generate nothing')
     parser.add_argument('--pilot', action='store_true', help='a sample spread over the deck')
     parser.add_argument('--limit', type=int, help='generate at most this many clips')
+    parser.add_argument('--part', default='1/1', help='K/N: only this share, each with its own out/ to merge after')
     args = parser.parse_args()
 
     items = load_sentences()
@@ -306,6 +307,9 @@ def main():
         return
     if args.pilot:
         items = items[::len(items) // PILOT_SENTENCES][:PILOT_SENTENCES]
+
+    part, parts = map(int, args.part.split('/'))
+    items = items[part - 1::parts]
 
     os.makedirs(OUT, exist_ok=True)
     ear = Ear()
