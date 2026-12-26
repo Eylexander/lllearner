@@ -96,6 +96,23 @@ class ChatPage extends StatefulWidget {
   State<ChatPage> createState() => _ChatPageState();
 }
 
+/// What one of them said: [mine], the learner's, on the right.
+class Bubble extends StatelessWidget {
+  const Bubble({required this.mine, required this.child, super.key});
+  final bool mine;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+    child: Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      color: mine ? Theme.of(context).colorScheme.primaryContainer : null,
+      child: Padding(padding: const EdgeInsets.all(14), child: child),
+    ),
+  );
+}
+
 enum _Mic { off, starting, on, hearing }
 
 class _ChatPageState extends State<ChatPage> {
@@ -285,20 +302,11 @@ class _ChatPageState extends State<ChatPage> {
                   ...msgs.skip(1),
                   if (text case final t? when t.isNotEmpty) {'role': 'assistant', 'content': t},
                 ].indexed)
-                  Align(
-                    alignment: m['role'] == 'user' ? Alignment.centerRight : Alignment.centerLeft,
-                    child: Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      color: m['role'] == 'user' ? cs.primaryContainer : null,
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: widget.opening != null && m['role'] == 'assistant'
-                            ? ExampleTile(
-                                i == 0 ? widget.opening! : sceneLine(m['content']!, done: i < msgs.length - 1),
-                              )
-                            : SelectableText(m['content']!, style: script(16)),
-                      ),
-                    ),
+                  Bubble(
+                    mine: m['role'] == 'user',
+                    child: widget.opening != null && m['role'] == 'assistant'
+                        ? ExampleTile(i == 0 ? widget.opening! : sceneLine(m['content']!, done: i < msgs.length - 1))
+                        : SelectableText(m['content']!, style: script(16)),
                   ),
                 if (reply != null && (text ?? '').isEmpty)
                   Align(

@@ -19,10 +19,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import kotlin.concurrent.thread
+import kotlin.math.sqrt
 
 // Bridge to the Claude app (see lib/coach.dart): opens Claude directly with a
 // prefilled message, and receives text shared back from Claude. Also opens the
@@ -111,6 +113,12 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "record" -> record(result)
+                "recordedLevels" -> result.success(recorder?.levels())
+                "keepAwake" -> {
+                    if (call.arguments as Boolean) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    result.success(null)
+                }
                 "stopRecording" -> {
                     result.success(recorder?.stop())
                     recorder = null
@@ -232,6 +240,7 @@ class MainActivity : FlutterActivity() {
             AudioFormat.ENCODING_PCM_16BIT, 2 * RATE, // a second
         )
         private val sound = java.io.ByteArrayOutputStream()
+        private var levels = mutableListOf<Int>()
         @Volatile private var on = true
         private val reading: Thread
 
@@ -249,10 +258,24 @@ class MainActivity : FlutterActivity() {
                     val n = mic.read(buffer, 0, buffer.size)
                     if (n <= 0) break
                     sound.write(buffer, 0, n)
+                    synchronized(this) { levels.add(level(buffer, n)) }
                 }
                 mic.release()
             }
         }
+
+        /** The volume (RMS) of a piece. */
+        private fun level(pcm: ByteArray, size: Int): Int {
+            var sum = 0.0
+            for (i in 0 until size - 1 step 2) {
+                val s = ((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xff)).toDouble()
+                sum += s * s
+            }
+            return sqrt(sum / (size / 2)).toInt()
+        }
+
+        /** The volume of each tenth of a second since the last call. */
+        fun levels(): List<Int> = synchronized(this) { levels.also { levels = mutableListOf() } }
 
         fun stop(): ByteArray {
             on = false

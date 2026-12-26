@@ -5,6 +5,9 @@ import 'store.dart' show Example;
 // the small model misses a fifth of the errors and "corrects" one right sentence in seven. Change one,
 // and run them again with the real model.
 
+/// The label of the conversation about the learner's own life.
+const friend = 'Faire connaissance';
+
 /// An error found in the learner's sentence: its key in [explanations], and the corrected sentence.
 typedef Fix = ({String error, String sentence});
 
@@ -16,18 +19,23 @@ class LocalCourse {
     required this.writing,
     required this.scene,
     required this.scenes,
+    required this.talk,
+    required this.remind,
     required this.hear,
     required this.correct,
     required this.turns,
     required this.findError,
     required this.filter,
     this.unsure = '',
+    this.particles = const {},
     this.translates = true,
   });
 
   final String writing; // how to write the language, in the chat's prompt
   final String scene; // the role-play's prompt, with {personnage} and {lieu}
   final Map<String, Scene> scenes; // the keys of Course.scenarios
+  final String talk; // the spoken conversation's prompt, like [scene]
+  final String remind; // repeated after each of the learner's lines, or the model forgets to ask and to doubt
   final String hear; // the prompt that writes down what the learner says
   final String correct; // the correction's prompt
   final List<(String, String, String)> turns; // worked examples for it: sentence, correction, explanation
@@ -38,8 +46,11 @@ class LocalCourse {
   /// What to show of the model's version of a sentence: only a change that corrects a known error.
   final Fix? Function(String sentence, String corrected) filter;
 
-  /// Characters the deck reads otherwise than sentences do (啊 ā, but a at the end): not romanized.
+  /// Characters the deck reads otherwise than sentences do (地 dì, but de after an adjective): not romanized.
   final String unsure;
+
+  /// How the particles of spoken language are read, where the deck has another reading, or none.
+  final Map<String, String> particles;
 
   /// Whether the French of the model's lines in a role-play is right often enough to be shown.
   final bool translates;
@@ -253,7 +264,8 @@ Fix? _korFilter(String sentence, String corrected) {
 }
 
 const manLocal = LocalCourse(
-  unsure: '啊呀喔地',
+  unsure: '地',
+  particles: {'啊': 'a', '呀': 'ya', '喔': 'o', '耶': 'ye', '蛤': 'há'},
   writing: 'Explique toujours en français. Les mots et exemples chinois, écris-les en caractères traditionnels de Taïwan, jamais simplifiés : 請 et pas 请, 嗎 et pas 吗, 這 et pas 这, 學 et pas 学.',
   scene: '''
 Tu joues {personnage}. La scène se passe {lieu}, à Taïwan. En face de toi, un francophone débutant en mandarin joue l'autre personnage.
@@ -286,9 +298,9 @@ S'il pose une question, c'est toi qui sais : réponds-y, en inventant un prix, u
         fr: 'Bienvenue ! Vous êtes combien ?',
       ),
     ),
-    'Rencontre': (
+    friend: (
       place: 'pendant une première rencontre',
-      role: 'un nouvel ami du pays',
+      role: 'un nouvel ami du pays, curieux de tout',
       opening: (hanzi: '你好！你叫什麼名字？', roman: 'Nǐ hǎo! Nǐ jiào shénme míngzi?', fr: 'Salut ! Comment tu t’appelles ?'),
     ),
     'Médecin': (
@@ -297,6 +309,19 @@ S'il pose une question, c'est toi qui sais : réponds-y, en inventant un prix, u
       opening: (hanzi: '請坐。你哪裡不舒服？', roman: 'Qǐng zuò. Nǐ nǎlǐ bù shūfú?', fr: 'Asseyez-vous. Où avez-vous mal ?'),
     ),
   },
+  talk: '''
+Tu joues {personnage}. La scène se passe {lieu}, à Taïwan. Tu parles à voix haute avec un francophone débutant en mandarin, comme avec un copain : jamais 您 ni 請問.
+Réponds toujours en deux lignes, sans pinyin ni rien d'autre :
+1. ta réplique, comme on parle dans la rue à Taïwan : deux ou trois mots pour réagir, puis une seule question courte et simple. En caractères traditionnels (jamais simplifiés : 請 et pas 请, 嗎 et pas 吗, 這 et pas 这), avec des mots de tous les jours et les particules 喔, 啊, 啦, 耶 ;
+2. sa traduction en français, jamais en anglais.
+Exemples de répliques : 喔，不錯耶！要大杯還是小杯？ 真的喔？那你住哪裡？ 好啊，沒問題！還要什麼？
+Reste {personnage} : c'est toi qui connais les prix, les chemins et la carte, ne les lui demande jamais.
+C'est toi qui mènes la conversation : ta réplique finit toujours par une nouvelle question, jamais une question déjà posée. S'il pose une question, réponds-y d'abord, en inventant un prix, un chemin ou un nom s'il le faut, puis pose la tienne.
+Une machine écrit ce qu'il dit et entend parfois mal. Si sa phrase ne veut rien dire, ne devine pas : demande-lui de répéter, par exemple 蛤？你說什麼？''',
+  remind:
+      'Si ces mots ne vont pas ensemble, réponds seulement : 蛤？你說什麼？ Mais une réponse courte, comme 嗯, 好 ou '
+      '我不知道, est claire : réagis, puis finis par une nouvelle question. Écris ensuite sa traduction, en langue '
+      'française, pas en anglais ni en pinyin.',
   hear:
       'Transcribe the following speech segment in Taiwanese Mandarin into Traditional Chinese text. '
       'Only output the transcription, with no newlines.',
@@ -363,9 +388,9 @@ S'il pose une question, c'est toi qui sais : réponds-y, en inventant un prix, u
       role: 'le caissier de la supérette',
       opening: (hanzi: '어서 오세요!', roman: 'Eoseo oseyo!', fr: 'Bienvenue !'),
     ),
-    'Rencontre': (
+    friend: (
       place: 'pendant une première rencontre',
-      role: 'un nouvel ami du pays',
+      role: 'un nouvel ami du pays, curieux de tout',
       opening: (
         hanzi: '안녕하세요! 이름이 뭐예요?',
         roman: 'Annyeonghaseyo! Ireumi mwoyeyo?',
@@ -382,6 +407,16 @@ S'il pose une question, c'est toi qui sais : réponds-y, en inventant un prix, u
       ),
     ),
   },
+  talk: '''
+Tu joues {personnage}. La scène se passe {lieu}, en Corée. Tu parles à voix haute avec un francophone débutant en coréen.
+Réponds seulement par ta réplique, en une ligne et sans traduction, comme on parle dans la vie de tous les jours : deux ou trois mots pour réagir, puis une seule question courte et simple. En hangeul, au style poli en -요, jamais en -습니다.
+Exemples de répliques : 아, 좋아요! 큰 거요, 작은 거요? 정말요? 어디 살아요? 네, 있어요! 또 뭐 드릴까요?
+Reste {personnage} : c'est toi qui connais les prix, les chemins et la carte, ne les lui demande jamais.
+C'est toi qui mènes la conversation : ta réplique finit toujours par une nouvelle question, jamais une question déjà posée. S'il pose une question, réponds-y d'abord, en inventant un prix, un chemin ou un nom s'il le faut, puis pose la tienne.
+Une machine écrit ce qu'il dit et entend parfois mal. Si sa phrase ne veut rien dire, ne devine pas : demande-lui de répéter, par exemple 네? 뭐라고요?''',
+  remind:
+      'Si cette phrase ne veut rien dire, réponds seulement : 네? 뭐라고요? Sinon, même si elle est courte comme 네 ou '
+      '몰라요, réagis, puis finis par une nouvelle question.',
   hear:
       'Transcribe the following speech segment in Korean into Korean text. '
       'Only output the transcription, with no newlines.',

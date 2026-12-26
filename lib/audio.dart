@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -16,7 +17,10 @@ int _turn = 0; // changed by every speak and stop, so a call overtaken while sta
 /// Speaks with a voice pack if one has this exact text, else with the phone's voice.
 Future<void> speak(String text, {bool slow = false}) async {
   final ogg = packs.clip('${store.course.id}:$text');
-  if (ogg == null) return speakWithPhone(text, slow: slow);
+  if (ogg == null) {
+    await speakWithPhone(text, slow: slow);
+    return;
+  }
   stopSpeech();
   final turn = _turn;
   try {
@@ -40,18 +44,22 @@ Future<void> stopSpeech() async {
   }
 }
 
-/// Speaks with the phone's voice for the course language.
-Future<void> speakWithPhone(String text, {bool slow = false}) async {
+/// Speaks with the phone's voice for the course language. False if it can't.
+Future<bool> speakWithPhone(String text, {bool slow = false}) async {
   stopSpeech();
   final turn = _turn;
   try {
     // Set per call: flutter_tts resets the language to the system default when its engine
     // finishes initializing, so a setLanguage at startup ends up French.
-    await tts.setLanguage(store.course.tts);
+    if (await tts.setLanguage(store.course.tts) != 1 && Platform.isAndroid) {
+      // Not installed, or Android stopped the engine (short of memory, updated): flutter_tts never reconnects alone.
+      await tts.setEngine(await tts.getDefaultEngine);
+      await tts.setLanguage(store.course.tts);
+    }
     if (store.voice case final v?) await tts.setVoice(v);
     await tts.setSpeechRate(_rate(slow));
-    if (turn != _turn) return;
-    if (await tts.speak(text) != 1) throw Exception();
+    if (turn == _turn && await tts.speak(text) != 1) throw Exception();
+    return true;
   } catch (_) {
     messenger.currentState
       ?..hideCurrentSnackBar()
@@ -61,7 +69,30 @@ Future<void> speakWithPhone(String text, {bool slow = false}) async {
           action: SnackBarAction(label: 'Réglages', onPressed: openTtsSettings),
         ),
       );
+    return false;
   }
+}
+
+/// Speaks with the phone's voice, which tells when it ends, and returns then or once it's interrupted. False if
+/// nothing could be heard.
+Future<bool> speakToEnd(String text, {bool slow = false}) async {
+  final end = Completer<bool>();
+  var started = false;
+  void done(bool ok) {
+    // Before the start, it's the end of what was being said before.
+    if (started && !end.isCompleted) end.complete(ok);
+  }
+
+  tts
+    ..setStartHandler(() => started = true)
+    ..setCompletionHandler(() => done(true))
+    ..setCancelHandler(() => done(true))
+    ..setErrorHandler((_) {
+      started = true;
+      done(false);
+    });
+  Future<bool> speaking() async => await speakWithPhone(text, slow: slow) && await end.future;
+  return speaking().timeout(Duration(seconds: 6 + text.length), onTimeout: () => true); // an engine that never tells
 }
 
 Future<void> play(Word w, {bool slow = false}) => speak(w.hanzi, slow: slow);
@@ -111,6 +142,12 @@ Future<void> startRecording() async {
         : 'Micro indisponible : une autre app l’utilise peut-être';
   }
 }
+
+/// How loud each tenth of a second recorded since the last call was (0 to 32767).
+Future<List<int>> recordedLevels() async => await android.invokeListMethod<int>('recordedLevels') ?? const [];
+
+/// Whether the screen stays on, during a spoken conversation: nobody touches it.
+Future<void> keepAwake(bool on) => android.invokeMethod('keepAwake', on).catchError((_) => null);
 
 /// Ends the recording: 16-bit mono PCM at 16 kHz, kept in memory only.
 Future<Uint8List> stopRecording() async => await android.invokeMethod<Uint8List>('stopRecording') ?? Uint8List(0);

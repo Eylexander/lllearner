@@ -184,7 +184,8 @@ void main() {
     addTearDown(() => store.setCourse(courseById('man')));
     for (final c in courses) {
       store.setCourse(c);
-      expect(c.local.scenes.keys, c.scenarios.keys);
+      expect(c.local.scenes.keys, unorderedEquals(c.scenarios.keys));
+      expect(c.local.talk, allOf(contains('{personnage}'), contains('{lieu}')));
       expect(c.local.scene, allOf(contains('{personnage}'), contains('{lieu}'), contains('deux lignes')));
       for (final s in c.local.scenes.values) {
         expect([s.opening.hanzi, s.opening.roman, s.opening.fr, s.place, s.role], everyElement(isNotEmpty));
@@ -192,12 +193,18 @@ void main() {
     }
     expect(store.course.id, 'kor');
     expect(sceneLine('네, 카드로 계산해 주세요.\nJe peux payer par carte.').fr, isEmpty); // its French can't be trusted
+    expect(sceneLine('네, 카드로 계산해 주세요.\nJe peux payer par carte.').hanzi, '네, 카드로 계산해 주세요.');
+    expect(sceneLine('네, 아메리카노요.\n샷 추가할까요?').hanzi, '네, 아메리카노요. 샷 추가할까요?'); // written in two
     store.setCourse(courseById('man'));
     const reply = '1. 我喜歡台灣。\n\n2. J’aime Taïwan.';
     expect(sceneLine(reply), (hanzi: '我喜歡台灣。', roman: 'wǒ xǐhuān Táiwān.', fr: 'J’aime Taïwan.'));
     expect(sceneLine(reply, done: false).fr, isEmpty); // still being written
     expect(sceneLine('我喜歡魑魅。\nJ’aime les démons.').roman, isEmpty); // a word the deck lacks
-    expect(sceneLine('好啊！\nD’accord !').roman, isEmpty); // a particle the deck reads otherwise
+    expect(sceneLine('好啊！\nD’accord !').roman, 'hǎo a!'); // a particle the deck reads otherwise
+    expect(sceneLine('喔，不錯耶！').roman, 'o, bùcuò ye!');
+    expect(sceneLine('慢慢地走。').roman, isEmpty);
+    expect(sceneLine('你好！\nWhat do you like to eat?').fr, isEmpty);
+    expect(sceneLine('你好！\nNǐ hǎo!').fr, isEmpty);
     expect(sceneLine(''), (hanzi: '', roman: '', fr: ''));
   });
 

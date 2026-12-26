@@ -57,6 +57,9 @@ List<Map<String, String>> recent(List<Map<String, String>> messages, {int chars 
   return i <= 2 ? messages : [...messages.take(2), ...messages.skip(i)];
 }
 
+/// Pinyin or English, which the model sometimes writes instead of the translation.
+final _notFrench = RegExp(r'[āēīōūǎěǐǒǔ]|\b(the|you|what|is|like|your)\b', caseSensitive: false);
+
 /// A role-play's line, as the model writes it: the line, then its French translation (once [done], since
 /// it comes last). The model often romanizes wrong: that comes from the deck.
 Example sceneLine(String reply, {bool done = true}) {
@@ -64,8 +67,13 @@ Example sceneLine(String reply, {bool done = true}) {
     for (final l in reply.split('\n'))
       if (l.trim().isNotEmpty) l.trim().replaceFirst(RegExp(r'^\d\. *'), ''),
   ];
-  final line = lines.firstOrNull ?? '';
-  final fr = done && lines.length > 1 && store.course.local.translates ? lines.last : '';
+  final translates = store.course.local.translates;
+  // Without a translation to show, the model may write its line in two: what isn't French.
+  final own = translates
+      ? lines.take(1)
+      : lines.where((l) => !l.contains(RegExp(r'[a-zà-ÿ]{2}', caseSensitive: false)));
+  final line = own.isEmpty ? lines.firstOrNull ?? '' : own.join(' ');
+  final fr = done && lines.length > 1 && translates && !_notFrench.hasMatch(lines.last) ? lines.last : '';
   return (hanzi: line, roman: store.romanize(line) ?? '', fr: fr);
 }
 
@@ -76,7 +84,12 @@ Uint8List? wav(Uint8List pcm) {
   final peak = sound.fold(0, (m, s) => max(m, s.abs()));
   // shortcut: a volume threshold, which a noisy room passes; detect speech if the model invents sentences.
   if (sound.length < _rate ~/ 4 || peak < 300) return null;
-  const header = 44, silence = _rate ~/ 2;
+  return _file([for (final s in sound) (s * 29000 / peak).round()], silence: _rate ~/ 2);
+}
+
+/// [sound] as a WAV file, with [silence] samples on each side.
+Uint8List _file(List<int> sound, {required int silence}) {
+  const header = 44;
   final data = 2 * (sound.length + 2 * silence);
   final file = ByteData(header + data);
   void tag(int at, String s) => file.buffer.asUint8List().setAll(at, ascii.encode(s));
@@ -93,12 +106,13 @@ Uint8List? wav(Uint8List pcm) {
   tag(36, 'data');
   file.setUint32(40, data, Endian.little);
   for (final (i, s) in sound.indexed) {
-    file.setInt16(header + 2 * (silence + i), (s * 29000 / peak).round(), Endian.little);
+    file.setInt16(header + 2 * (silence + i), s, Endian.little);
   }
   return file.buffer.asUint8List();
 }
 
 const _rate = 16000;
+final _silence = _file(const [], silence: _rate ~/ 10);
 
 /// A model on the phone, loaded by the first question (off the UI thread, like the answers) and kept
 /// in memory until [close].
@@ -162,11 +176,52 @@ class LocalModel {
     recent(messages),
   );
 
+  /// The next line of a spoken conversation, which the character leads; [about]: what it knows of the learner. A bit
+  /// of silence goes with it, or the engine restarts between hearing and answering: a third of the wait.
+  Stream<String> talk(Scene scene, List<Map<String, String>> messages, {String about = ''}) {
+    final c = store.course.local;
+    LlamaChatMessage message(Map<String, String> m) => LlamaChatMessage.fromText(
+      role: m['role'] == 'user' ? LlamaChatRole.user : LlamaChatRole.assistant,
+      text: m['content']!,
+    );
+    final said = recent(messages);
+    return _answer([
+      LlamaChatMessage.fromText(
+        role: LlamaChatRole.system,
+        text: [
+          c.talk.replaceAll('{personnage}', scene.role).replaceFirst('{lieu}', scene.place),
+          if (about.isNotEmpty) 'Ce que tu sais de lui : ${about.length > 300 ? '${about.substring(0, 300)}…' : about}',
+        ].join('\n'),
+      ),
+      ...said.take(said.length - 1).map(message),
+      LlamaChatMessage.withContent(
+        role: LlamaChatRole.user,
+        content: [
+          LlamaTextContent('${said.last['content']}\n(${c.remind})'),
+          LlamaAudioContent(bytes: _silence),
+        ],
+      ),
+    ]);
+  }
+
+  /// Loads the model ahead of [hear] and [talk].
+  Future<void> prepare() => _preparing = _answer([
+    LlamaChatMessage.withContent(
+      role: LlamaChatRole.user,
+      content: [
+        const LlamaTextContent('.'),
+        LlamaAudioContent(bytes: _silence),
+      ],
+    ),
+  ]).firstWhere((piece) => piece.isNotEmpty, orElse: () => '');
+  Future<void>? _preparing;
+
   /// What the learner says in a recording ([stopRecording]). Often wrong by a word or two, even with native
   /// speakers: always let them check it. The engine restarts between hearing and writing (half a second on a PC).
   Stream<String> hear(Uint8List pcm) async* {
     final sound = wav(pcm);
     if (sound == null) throw 'Rien entendu : parlez plus près du micro';
+    await _preparing?.catchError((_) {}); // one answer at a time
     yield* _answer([
       LlamaChatMessage.withContent(
         role: LlamaChatRole.user,
@@ -235,6 +290,7 @@ class LocalModel {
   /// Frees the memory, once the model has finished loading if it was.
   void close() => _closing = () async {
     try {
+      await _preparing?.catchError((_) {});
       await (await _engine)?.dispose();
     } catch (e) {
       debugPrint('$e');

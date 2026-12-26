@@ -4,10 +4,12 @@ import 'package:share_plus/share_plus.dart';
 
 import 'chat.dart';
 import 'correction.dart';
+import 'course_local.dart' show friend;
 import 'fiche.dart';
 import 'local.dart';
 import 'packs.dart';
 import 'store.dart';
+import 'talk.dart';
 
 // A local model (local.dart) answers in `ChatPage` too, offline, if its pack is installed. Otherwise,
 // two ways to reach Claude. With an API key (settings), `ChatPage` talks to the Messages
@@ -66,10 +68,11 @@ Assistant get assistant =>
     packs.model != null && (store.preferLocal ?? store.apiKey.isEmpty) ? Assistant.local : _claude;
 
 /// Opens a page that uses the local model.
-void _openLocal(Widget Function(LocalModel model) page) {
+void _openLocal(Widget Function(LocalModel model) page, {bool replace = false}) {
   final model = LocalModel(packs.model!);
   FocusManager.instance.primaryFocus?.unfocus(); // or the keyboard comes back with this page
-  navigator.currentState?.push(MaterialPageRoute(builder: (_) => page(model)));
+  final route = MaterialPageRoute(builder: (_) => page(model));
+  replace ? navigator.currentState?.pushReplacement(route) : navigator.currentState?.push(route);
 }
 
 /// The local model's explanation of a word, under what the dictionary says of it.
@@ -84,7 +87,24 @@ void explainWord(Word w) => _openLocal(
   ),
 );
 
-/// A role-play with the local model, from a fixed first line; [label]: a key of Course.scenarios.
+/// A spoken conversation with the local model, from a fixed first line; [label]: a key of Course.scenarios.
+void talkScene(String label) {
+  final scene = store.course.local.scenes[label]!;
+  _openLocal(
+    (model) => TalkPage(
+      title: label,
+      role: scene.role,
+      opening: scene.opening,
+      ask: (messages) => model.talk(scene, messages, about: label == friend ? store.about.trim() : ''),
+      hear: model.hear,
+      prepare: model.prepare,
+      write: () => playScene(label),
+      close: model.close,
+    ),
+  );
+}
+
+/// The same scene, written: instead of [talkScene].
 void playScene(String label) {
   final scene = store.course.local.scenes[label]!;
   _openLocal(
@@ -97,6 +117,7 @@ void playScene(String label) {
       local: true,
       opening: scene.opening,
     ),
+    replace: true,
   );
 }
 
@@ -300,7 +321,7 @@ class _CoachTabState extends State<CoachTab> {
                 const SizedBox(height: 4),
                 Text(
                   local
-                      ? 'Jeu de rôle, à l’écrit ou à voix haute, sans corrections'
+                      ? 'Parlez à voix haute avec un personnage qui vous pose des questions, sans corrections'
                       : 'Jeu de rôle, avec corrections à chaque réplique',
                   style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                 ),
@@ -313,7 +334,7 @@ class _CoachTabState extends State<CoachTab> {
                       ActionChip(
                         label: Text(label),
                         onPressed: () => local
-                            ? playScene(label)
+                            ? talkScene(label)
                             : askClaude(
                                 'Jouons une conversation $where. Tu joues mon interlocuteur, moi l’apprenant. Règles : une '
                                 'seule réplique à la fois, simple et adaptée à mon niveau (réutilise mes mots), avec '

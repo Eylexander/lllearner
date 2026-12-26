@@ -617,7 +617,9 @@ class Store extends ChangeNotifier {
     const marks = {'，': ',', '、': ',', '。': '.', '！': '!', '？': '?', '：': ':', '；': ';'};
     final out = StringBuffer();
     for (final (s, w) in segment(text)) {
-      if (w != null && w.hanzi == s && w.roman.isNotEmpty && !course.local.unsure.contains(s)) {
+      if (course.local.particles[s] case final p?) {
+        out.write(' $p');
+      } else if (w != null && w.hanzi == s && w.roman.isNotEmpty && !course.local.unsure.contains(s)) {
         out.write(' ${w.roman}');
       } else if (s.contains(RegExp(r'[\p{L}\p{N}]', unicode: true))) {
         return null;
