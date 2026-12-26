@@ -141,9 +141,13 @@ void main() {
       final view = tester.widget<ExerciseView>(find.byType(ExerciseView));
       final ex = view.exercise;
       if (ex.word == due) expect(ex.kind, isIn([Kind.recall, Kind.cloze, Kind.write]));
-      if (asked == 1 || ex.options.isEmpty || ex.kind == Kind.build) {
+      // Only the first question is sure to be missed: a due word missed twice would rightly stay at 0 reps.
+      if (asked == 1 || ex.kind == Kind.build) {
         await tester.scrollUntilVisible(find.text('Je ne sais pas'), 200, scrollable: find.byType(Scrollable).first);
         await tester.tap(find.text('Je ne sais pas'));
+      } else if (ex.kind == Kind.write) {
+        await tester.enterText(find.byType(TextField), ex.word.hanzi);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
       } else {
         final right = find.text(ex.options.firstWhere((o) => o.correct).text, findRichText: true).last;
         await tester.ensureVisible(right);
