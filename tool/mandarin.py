@@ -313,6 +313,7 @@ def build(cfdict_path, tocfl_path, tatoeba_dir):
     # ---- Example sentences: segmented with the deck first (Taiwan readings), then CFDICT.
     deck_pron = {r[0]: r[1] for r in man}
     vocab = set(deck_pron) | set(pron)
+    backwards = {w[::-1] for w in vocab}
     sentences, by_word = [], {}
     for zh, fr in read_tatoeba(tatoeba_dir).items():
         tokens = segment(zh, vocab)
@@ -322,7 +323,8 @@ def build(cfdict_path, tocfl_path, tatoeba_dir):
         sid = len(sentences) + 1
         sentences.append((sid, zh, roman, fr))
         words = [t for t in tokens if t in vocab]
-        for t in set(words):
+        # Only the words found from both ends: 你好像很忙 isn't an example of 你好, nor 不幸福 of 不幸.
+        for t in set(words) & {t[::-1] for t in segment(zh[::-1], backwards)}:
             by_word.setdefault(t, []).append((sid, words, len(zh)))
 
     candidates = {}

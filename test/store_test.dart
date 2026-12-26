@@ -350,6 +350,7 @@ void main() {
 
   test('example sentences, chosen for the word or found by search', () async {
     final s = await fresh();
+    expect(s.examples(s.byKey('man:你好')!).map((e) => e.hanzi), everyElement(isNot(contains('你好像'))));
     final thanks = s.examples(s.byKey('man:謝謝')!);
     expect(thanks, isNotEmpty);
     expect(thanks.every((e) => e.hanzi.contains('謝謝') && e.roman.isNotEmpty && e.fr.isNotEmpty), isTrue);

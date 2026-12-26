@@ -533,14 +533,15 @@ class Store extends ChangeNotifier {
 
   final _examples = <String, List<Example>>{};
 
-  /// Example sentences: the dictionary's picks for the word, else any containing it.
+  /// Example sentences: the dictionary's picks for the word, else, for an imported one, any containing it.
+  /// (The dictionary's own words without picks have none: 천 'mille' isn't in 천만에요.)
   List<Example> examples(Word w) => _examples[w.key] ??= () {
     var rows = dict.select(
       'SELECT s.hanzi, s.roman, s.fr FROM examples e JOIN sentences s ON s.id = e.sid '
       'WHERE e.lang = ? AND e.hanzi = ? ORDER BY e.n',
       [w.lang, w.hanzi],
     );
-    if (rows.isEmpty) {
+    if (rows.isEmpty && w.imported) {
       rows = dict.select(
         'SELECT hanzi, roman, fr FROM sentences WHERE instr(hanzi, ?) > 0 ORDER BY length(hanzi) '
         'LIMIT 3',
