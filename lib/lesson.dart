@@ -94,7 +94,7 @@ class _LessonPageState extends State<LessonPage> {
   ];
 
   void next() {
-    tts.stop();
+    stopSpeech();
     if (i + 1 >= steps.length) return finish();
     setState(() => i++);
   }

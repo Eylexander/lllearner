@@ -210,6 +210,131 @@ void main() {
     });
   });
 
+  group('a backup', () {
+    const key = 'sk-ant-api03-SECRET';
+
+    /// A learner of both courses.
+    Future<Store> learner() async {
+      final s = await fresh();
+      s.addWords([
+        Word('man', '鹹酥雞', 'xiánsūjī', 'Poulet frit', 'Marché de nuit'),
+        Word('kor', '떡볶이집', 'tteokbokkijip', 'Bar à tteokbokki', 'Séoul'),
+      ]);
+      s.grade(s.byKey('man:你好')!, Grade.again);
+      s.learn(s.byKey('man:鹹酥雞')!);
+      s.setCourse(courseById('kor'));
+      s.learn(s.byKey('kor:가다')!);
+      s.addPatterns(['은/는']);
+      s.set(() {
+        s.onboarded = true;
+        s.voice = {'name': 'ko-kr-x-ism-local', 'locale': 'ko-KR'};
+        s.reminder = true;
+        s.speechRate = 0.25;
+      });
+      return s;
+    }
+
+    /// Everything a backup covers, without its date.
+    Map<String, Object?> content(Store s) => (jsonDecode(s.backup()) as Map).cast<String, Object?>()..remove('date');
+
+    test('restores both courses on another phone, whose API key stays', () async {
+      final old = await learner();
+      await old.setApiKey(key);
+      final text = old.backup(), before = content(old);
+      expect(text, isNot(contains('sk-ant')));
+
+      dir = Directory('$dir/other').path;
+      Directory(dir).createSync();
+      final s = await fresh();
+      await s.setApiKey('sk-ant-api03-OTHER');
+      s.learn(s.byKey('man:謝謝')!);
+      s.restore(Store.parseBackup(utf8.encode(text)));
+      void check(Store s) {
+        expect(content(s), before);
+        expect((s.course.id, s.streak, s.speechRate, s.apiKey), ('kor', 1, 0.25, 'sk-ant-api03-OTHER'));
+        expect((s.byKey('kor:가다')!.reps, s.words.first.hanzi, s.patterns.single), (1, '떡볶이집', '은/는'));
+        s.setCourse(courseById('man'));
+        expect((s.byKey('man:你好')!.lapses, s.byKey('man:謝謝')!.isNew), (1, true));
+        expect((s.words.first.hanzi, s.words.first.reps, s.mistakes.single), ('鹹酥雞', 1, 'man:你好'));
+        s.setCourse(courseById('kor'));
+      }
+
+      check(s);
+      check(await fresh());
+      dir = Directory(dir).parent.path;
+    });
+
+    test('never holds the API key, even when it could not leave the state yet', () async {
+      oldDb({'apiKey': key});
+      Directory('$dir/claude_api_key.tmp').createSync(); // the file can't be written
+      final s = await fresh();
+      expect(s.backup(), isNot(contains('sk-ant')));
+      final j = jsonDecode(s.backup()) as Map;
+      (j['state'] as Map)['apiKey'] = 'sk-ant-api03-FILE';
+      s.restore(Store.parseBackup(utf8.encode(jsonEncode(j))));
+      expect((s.apiKey, (await fresh()).apiKey), (key, key)); // still the only copy, and not the file's
+    });
+
+    test('foreign, truncated, altered or newer: refused with a message', () async {
+      final s = await learner();
+      final text = s.backup();
+      String altered(void Function(Map j) change) {
+        final j = jsonDecode(text) as Map;
+        change(j);
+        return jsonEncode(j);
+      }
+
+      final bad = [
+        '',
+        '[]',
+        '{"app":"other"}',
+        text.substring(0, text.length - 1),
+        altered((j) => j.remove('progress')),
+        altered((j) => j.remove('state')),
+        altered((j) => j['date'] = 'hier'),
+        altered((j) => j['progress'][0].removeLast()),
+        altered((j) => j['progress'][0][1] = 'x'),
+        altered((j) => j['progress'][0][3] = 1.5),
+        altered((j) => j['progress'][0][5] = 9000000000000000),
+        altered((j) => j['imported'][0][4] = null),
+        altered((j) => j['state']['mistakes'] = [1]),
+        altered((j) => j['state']['seed'] = 99),
+        altered((j) => j['state']['speechRate'] = 7),
+        altered((j) => j['state']['newPerDay'] = 0),
+        altered(
+          (j) => j['state']['voices'] = {
+            'man': {'name': 'x'},
+          },
+        ),
+      ];
+      for (final t in bad) {
+        expect(() => Store.parseBackup(utf8.encode(t)), throwsA(contains('n’est pas une sauvegarde')), reason: t);
+      }
+      expect(() => Store.parseBackup([0xff, 0xfe, 0]), throwsA(contains('n’est pas une sauvegarde')));
+      expect(() => Store.parseBackup(utf8.encode(altered((j) => j['version'] = 2))), throwsA(contains('plus récente')));
+      Store.parseBackup(utf8.encode(altered((_) {}))); // the unaltered one passes
+    });
+
+    test('a failure while writing leaves everything as it was', () async {
+      final s = await learner();
+      final before = content(s);
+      final b = Store.parseBackup(utf8.encode(s.backup()));
+      final broken = (
+        date: b.date,
+        progress: b.progress,
+        imported: [
+          <Object?>['man'],
+        ],
+        state: b.state,
+      );
+      expect(() => s.restore(broken), throwsA(anything));
+      expect(content(s), before);
+      expect(content(await fresh()), before);
+      s.learn(s.byKey('kor:안녕하세요')!); // no transaction left open
+      expect(s.counts, (learned: 4, imported: 2));
+    });
+  });
+
   test('an interrupted dictionary copy is never taken for a valid one', () async {
     final copy = File('$dir/dict.db')..writeAsBytesSync(List.filled(100, 7)); // another version's
     final blocker = Directory('$dir/dict.db.tmp')..createSync();

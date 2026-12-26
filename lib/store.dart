@@ -11,6 +11,7 @@ import 'package:sqlite3/sqlite3.dart' as sql show Row;
 
 import 'audio.dart' show android;
 import 'course.dart';
+import 'theme.dart' show seeds;
 
 /// A word of a course's deck: characters, romanization (pinyin), French gloss, and its
 /// theme or level tag ('Salutations', '3 · Élémentaire', or Claude's tag for imports).
@@ -134,6 +135,15 @@ class Unit {
 
 enum Pron { pinyin, zhuyin, both }
 
+/// A backup file's content, checked by [Store.parseBackup]: rows of the `progress` and `imported`
+/// tables, and the state JSON.
+typedef Backup = ({
+  DateTime date,
+  List<List<Object?>> progress,
+  List<List<Object?>> imported,
+  Map<String, Object?> state,
+});
+
 /// Two SQLite databases in the app support dir:
 /// - dict.db: read-only copy of assets/dict.db (words of every course, example sentences),
 ///   recopied when assets/dict.version changes;
@@ -143,6 +153,7 @@ enum Pron { pinyin, zhuyin, both }
 /// The current course's deck is held in memory; example sentences are queried on demand.
 class Store extends ChangeNotifier {
   static const lessonSize = 6, lessonsPerUnit = 8;
+  static const normalRate = 0.42; // speechRate at which a voice pack's clips play as recorded
 
   late final Database dict, _db;
   late final String userDb; // its path, for the reminder that reads it from Kotlin
@@ -164,7 +175,7 @@ class Store extends ChangeNotifier {
   Pron pron = Pron.pinyin;
   bool toneColors = true;
   bool hints = true; // pronunciation shown in exercises
-  double speechRate = 0.42;
+  double speechRate = normalRate;
   Map<String, Map<String, String>> _voices = {}; // per course
   bool reminder = false; // daily notification (Reminder.kt)
   int reminderAt = 19 * 60; // minutes after midnight
@@ -229,7 +240,7 @@ class Store extends ChangeNotifier {
     pron = Pron.values.asNameMap()[j['pron']] ?? Pron.pinyin;
     toneColors = j['toneColors'] ?? true;
     hints = j['hints'] ?? true;
-    speechRate = (j['speechRate'] as num?)?.toDouble() ?? 0.42;
+    speechRate = (j['speechRate'] as num?)?.toDouble() ?? normalRate;
     _voices = {for (final MapEntry(:key, :value) in (j['voices'] as Map? ?? {}).entries) key: Map.from(value)};
     // Older versions had one voice for every course: it goes to the one it speaks.
     if (j['voice'] case final Map v) {
@@ -696,31 +707,136 @@ class Store extends ChangeNotifier {
 
   void dropPattern(String p) => set(() => _patterns[course.id]?.remove(p));
 
-  void _saveMeta() => _db.execute("INSERT OR REPLACE INTO meta VALUES ('state', ?)", [
-    jsonEncode({
-      'course': course.id,
-      'onboarded': onboarded,
-      'mistakes': mistakes,
-      'patterns': _patterns,
-      'streak': _streak,
-      'lastDay': _lastDay,
-      'newToday': _newToday,
-      'days': days,
-      'newPerDay': dailyGoal,
-      'pron': pron.name,
-      'toneColors': toneColors,
-      'hints': hints,
-      'speechRate': speechRate,
-      'voices': _voices,
-      'reminder': reminder,
-      'reminderAt': reminderAt,
-      if (!_keyInFile) 'apiKey': apiKey,
-      'about': about,
-      'themeMode': themeMode.name,
-      'dynamicColor': dynamicColor,
-      'seed': seed,
-    }),
+  /// Everything but the API key, so it can go in a backup as is.
+  Map<String, Object?> get _state => {
+    'course': course.id,
+    'onboarded': onboarded,
+    'mistakes': mistakes,
+    'patterns': _patterns,
+    'streak': _streak,
+    'lastDay': _lastDay,
+    'newToday': _newToday,
+    'days': days,
+    'newPerDay': dailyGoal,
+    'pron': pron.name,
+    'toneColors': toneColors,
+    'hints': hints,
+    'speechRate': speechRate,
+    'voices': _voices,
+    'reminder': reminder,
+    'reminderAt': reminderAt,
+    'about': about,
+    'themeMode': themeMode.name,
+    'dynamicColor': dynamicColor,
+    'seed': seed,
+  };
+
+  void _saveMeta([Map<String, Object?>? state]) => _db.execute("INSERT OR REPLACE INTO meta VALUES ('state', ?)", [
+    jsonEncode({...state ?? _state, if (!_keyInFile) 'apiKey': apiKey}),
   ]);
+
+  static const _progressColumns = 'key, ease, interval, reps, lapses, due';
+  static const _importedColumns = 'lang, hanzi, roman, zhuyin, fr, tag, added';
+
+  /// Learned and imported words of every course, as [restore] would replace them.
+  ({int learned, int imported}) get counts {
+    int count(String table) => _db.select('SELECT count(*) AS n FROM $table').first['n'];
+    return (learned: count('progress'), imported: count('imported'));
+  }
+
+  /// Progress, imported words, streak and settings as one JSON file, without the API key.
+  String backup() => jsonEncode({
+    'app': 'lllearner',
+    'version': 1,
+    'date': DateTime.now().toIso8601String(),
+    'progress': _db.select('SELECT $_progressColumns FROM progress').rows,
+    'imported': _db.select('SELECT $_importedColumns FROM imported').rows,
+    'state': _state,
+  });
+
+  /// Checks a whole backup file, which can be any file; throws a user-facing message.
+  static Backup parseBackup(List<int> bytes) {
+    const invalid = 'Ce fichier n’est pas une sauvegarde de LLLearner, ou il est incomplet';
+    Never fail() => throw const FormatException();
+    try {
+      final j = jsonDecode(utf8.decode(bytes)) as Map;
+      if (j['app'] != 'lllearner') fail();
+      if ((j['version'] as int) > 1) {
+        throw 'Cette sauvegarde vient d’une version plus récente de LLLearner : mettez l’app à jour';
+      }
+      bool within(Object? v, num low, num high) => v is num && v >= low && v <= high;
+      final progress = [for (final r in j['progress'] as List) (r as List).cast<Object?>()];
+      for (final r in progress) {
+        final ok = switch (r) {
+          [String _, final ease, final interval, int reps, int lapses, final due] =>
+            within(ease, 1, 10) &&
+                within(interval, 0, 1e6) &&
+                within(reps, 0, 1e9) &&
+                within(lapses, 0, 1e9) &&
+                (due == null || due is int && within(due, 0, 8.64e15)), // DateTime's limit
+          _ => false,
+        };
+        if (!ok) fail();
+      }
+      final imported = [for (final r in j['imported'] as List) (r as List).cast<Object?>()];
+      for (final r in imported) {
+        if (r case [String _, String hanzi, String _, String _, String _, String _, int _] when hanzi.isNotEmpty) {
+          continue;
+        }
+        fail();
+      }
+      // Read by a store of its own: a wrong type throws here, unknown fields are dropped.
+      final s = Store().._read(j['state'] as Map, onboarded: true);
+      if (s.dailyGoal < 1 ||
+          s._streak < 0 ||
+          s._newToday < 0 ||
+          !within(s.speechRate, 0.2, 0.6) ||
+          !within(s.reminderAt, 0, 24 * 60 - 1) ||
+          !within(s.seed, 0, seeds.length - 1) ||
+          s._voices.values.any((v) => v['name'] == null || v['locale'] == null)) {
+        fail();
+      }
+      return (date: DateTime.parse(j['date']), progress: progress, imported: imported, state: s._state);
+    } on FormatException {
+      throw invalid;
+    } on TypeError {
+      throw invalid;
+    }
+  }
+
+  /// Replaces progress, imported words, streak and settings (not the API key) with a backup's, or
+  /// changes nothing if it throws.
+  void restore(Backup b) {
+    void fill(String table, String columns, List<List<Object?>> rows) {
+      _db.execute('DELETE FROM $table');
+      final marks = List.filled(columns.split(',').length, '?').join(',');
+      final insert = _db.prepare('INSERT OR REPLACE INTO $table($columns) VALUES ($marks)');
+      try {
+        rows.forEach(insert.execute);
+      } finally {
+        insert.close();
+      }
+    }
+
+    _db.execute('BEGIN IMMEDIATE');
+    try {
+      fill('progress', _progressColumns, b.progress);
+      fill('imported', _importedColumns, b.imported);
+      _saveMeta(b.state);
+      _db.execute('COMMIT');
+    } catch (_) {
+      if (!_db.autocommit) _db.execute('ROLLBACK'); // SQLite may have done it already (full disk)
+      rethrow;
+    }
+    final key = apiKey;
+    _read(b.state, onboarded: true);
+    apiKey = key;
+    _decks.clear();
+    _byKey.clear();
+    _loadDeck(course.id);
+    appearance.value++;
+    _refresh();
+  }
 
   /// The words of a pasted Claude reply's JSON. Entries without hanzi or fr are skipped, and so
   /// are entries in a language that isn't a course; lang defaults to [lang].

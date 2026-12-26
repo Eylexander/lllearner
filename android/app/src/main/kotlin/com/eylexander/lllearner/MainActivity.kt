@@ -4,20 +4,31 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.MediaDataSource
+import android.media.MediaPlayer
+import android.media.PlaybackParams
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import kotlin.concurrent.thread
 
 // Bridge to the Claude app (see lib/coach.dart): opens Claude directly with a
 // prefilled message, and receives text shared back from Claude. Also opens the
-// text-to-speech settings, where the course language's voice is installed, and sets the
-// daily reminder (Reminder.kt).
+// text-to-speech settings, where the course language's voice is installed, sets the daily
+// reminder (Reminder.kt), picks the backup file to restore, and plays the voice packs' clips.
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var pendingShare: String? = null
+    private var picking: MethodChannel.Result? = null // waits for the file picker
+    private var player: MediaPlayer? = null
+    private var starting: MethodChannel.Result? = null // waits for the player to start
 
     override fun onCreate(savedInstanceState: Bundle?) {
         pendingShare = sharedText(intent)
@@ -27,6 +38,24 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         sharedText(intent)?.let { channel?.invokeMethod("sharedText", it) }
+    }
+
+    override fun onDestroy() {
+        endClip(true)
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_FILE) return
+        val result = picking ?: return
+        picking = null
+        val uri = data?.data ?: return result.success(null)
+        thread { // the file may come from the network (Drive)
+            val bytes = try { read(uri) } catch (e: Exception) { null }
+            runOnUiThread { if (bytes == null) result.error("unreadable", null, null) else result.success(bytes) }
+        }
     }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
@@ -43,7 +72,15 @@ class MainActivity : FlutterActivity() {
         MethodChannel(engine.dartExecutor.binaryMessenger, "lllearner/android").setMethodCallHandler { call, result ->
             when (call.method) {
                 "openTtsSettings" -> result.success(openTtsSettings())
-                "noBackupDir" -> result.success(noBackupFilesDir.path) // for the API key (lib/store.dart)
+                // For the API key (lib/store.dart) and the packs (lib/packs.dart).
+                "noBackupDir" -> result.success(noBackupFilesDir.path)
+                "freeBytes" -> result.success(noBackupFilesDir.usableSpace)
+                "pickFile" -> pickFile(result)
+                "playClip" -> playClip(call.argument("ogg")!!, call.argument<Double>("speed")!!.toFloat(), result)
+                "stopClip" -> {
+                    endClip(true)
+                    result.success(null)
+                }
                 "setReminder" -> {
                     val on = call.argument<Boolean>("on")!!
                     Reminder.set(this, on, call.argument<Int>("minutes")!!, call.argument<String>("db")!!)
@@ -68,6 +105,94 @@ class MainActivity : FlutterActivity() {
             }
         }
         return false
+    }
+
+    /** Any file: apps that store a .json disagree on its type, and lib/store.dart checks the content. */
+    private fun pickFile(result: MethodChannel.Result) {
+        picking?.success(null)
+        picking = result
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_FILE,
+            )
+        } catch (e: ActivityNotFoundException) {
+            picking = null
+            result.error("unreadable", null, null)
+        }
+    }
+
+    /** The whole file, or null over [MAX_BACKUP] bytes: far more than every word of every course takes. */
+    private fun read(uri: Uri): ByteArray? = contentResolver.openInputStream(uri)?.use {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = it.read(buffer)
+            if (n < 0) return out.toByteArray()
+            out.write(buffer, 0, n)
+            if (out.size() > MAX_BACKUP) return null
+        }
+        null
+    }
+
+    /** Answers true once the clip plays (or was stopped before), false if it can't be played. */
+    private fun playClip(ogg: ByteArray, speed: Float, result: MethodChannel.Result) {
+        endClip(true)
+        starting = result
+        try {
+            player = MediaPlayer()
+            player!!.apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setOnErrorListener { _, _, _ -> endClip(false); true }
+                // Later: slowed down, the end is still being heard, and release() would cut it.
+                setOnCompletionListener { done ->
+                    Handler(Looper.getMainLooper()).postDelayed({ if (player === done) endClip(true) }, 2000)
+                }
+                setOnPreparedListener {
+                    try {
+                        it.playbackParams = PlaybackParams().setPitch(1f).setSpeed(speed)
+                        it.start()
+                        starting?.success(true)
+                        starting = null
+                    } catch (e: RuntimeException) { // a speed the phone can't do
+                        endClip(false)
+                    }
+                }
+                setDataSource(Clip(ogg))
+                prepareAsync()
+            }
+        } catch (e: Exception) {
+            endClip(false)
+        }
+    }
+
+    private fun endClip(ok: Boolean) {
+        starting?.success(ok)
+        starting = null
+        player?.release()
+        player = null
+    }
+
+    private class Clip(private val data: ByteArray) : MediaDataSource() {
+        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+            if (position >= data.size) return -1
+            val n = minOf(size, data.size - position.toInt())
+            data.copyInto(buffer, offset, position.toInt(), position.toInt() + n)
+            return n
+        }
+
+        override fun getSize() = data.size.toLong()
+        override fun close() {}
+    }
+
+    private companion object {
+        const val PICK_FILE = 2
+        const val MAX_BACKUP = 32 * 1024 * 1024
     }
 
     // Not when reopened from recents: Android replays the share that started the task.

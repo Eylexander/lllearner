@@ -1,7 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'audio.dart';
 import 'course.dart';
+import 'packs.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -211,6 +216,26 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
             ),
+            header('Données'),
+            ListTile(
+              leading: const Icon(Icons.download_outlined),
+              title: const Text('Paquets à télécharger'),
+              subtitle: const Text('Voix enregistrées, facultatives'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PacksPage())),
+            ),
+            ListTile(
+              leading: const Icon(Icons.save_alt),
+              title: const Text('Exporter ma progression'),
+              subtitle: const Text('Un fichier avec vos révisions, vos mots ajoutés et vos réglages, sans la clé API'),
+              onTap: _export,
+            ),
+            ListTile(
+              leading: const Icon(Icons.restore),
+              title: const Text('Importer une sauvegarde'),
+              subtitle: const Text('Remplace la progression de ce téléphone'),
+              onTap: () => _import(context),
+            ),
             header('À propos'),
             ListTile(
               title: const Text('Sources et licences'),
@@ -228,6 +253,62 @@ class SettingsPage extends StatelessWidget {
   );
 }
 
+void _notify(String message) => messenger.currentState
+  ?..hideCurrentSnackBar()
+  ..showSnackBar(SnackBar(content: Text(message)));
+
+Future<void> _export() async {
+  try {
+    final file = XFile.fromData(utf8.encode(store.backup()), mimeType: 'application/json');
+    final name = 'LLLearner-${DateTime.now().toIso8601String().substring(0, 10)}.json';
+    await SharePlus.instance.share(ShareParams(files: [file], fileNameOverrides: [name]));
+  } catch (e) {
+    debugPrint('$e');
+    _notify('Export impossible : vérifiez l’espace libre du téléphone');
+  }
+}
+
+Future<void> _import(BuildContext context) async {
+  try {
+    final bytes = await android.invokeMethod<Uint8List>('pickFile');
+    if (bytes == null) return;
+    final backup = Store.parseBackup(bytes);
+    if (!context.mounted) return;
+    String words(int learned, int imported) =>
+        '$learned mot${learned > 1 ? 's' : ''} appris et $imported ajouté${imported > 1 ? 's' : ''}';
+    final now = store.counts;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Remplacer votre progression ?'),
+        content: Text(
+          'Sur ce téléphone : ${words(now.learned, now.imported)}.\n'
+          'Dans la sauvegarde du ${MaterialLocalizations.of(context).formatCompactDate(backup.date)} : '
+          '${words(backup.progress.length, backup.imported.length)}.\n\n'
+          'Révisions, mots ajoutés, série et réglages seront remplacés, dans tous les cours. '
+          'La clé API Claude ne change pas.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remplacer')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    store.restore(backup);
+    syncReminder(ask: true);
+    _notify('Sauvegarde importée');
+  } on String catch (e) {
+    _notify(e);
+  } on PlatformException {
+    _notify('Impossible de lire ce fichier');
+  } catch (e) {
+    debugPrint('$e');
+    _notify('Import impossible : votre progression n’a pas changé');
+  }
+}
+
 String _time(int minutes) => '${minutes ~/ 60}:${(minutes % 60).toString().padLeft(2, '0')}';
 
 /// The course language's voices on the phone: Google's Taiwan voices differ, some handle tones
@@ -236,7 +317,7 @@ void _showVoices(BuildContext context) {
   final sample = store.course.sentenceHint.split(' / ').first;
   void pick(Map<String, String>? v) {
     store.set(() => store.voice = v == null ? null : {'name': v['name']!, 'locale': v['locale']!});
-    speak(sample);
+    speakWithPhone(sample);
   }
 
   showModalBottomSheet(
@@ -361,7 +442,7 @@ class _VoiceTile extends StatelessWidget {
               ? 'Installez la voix « ${store.course.voice} » dans les réglages de synthèse vocale'
               : 'Touchez pour écouter, réglages de synthèse vocale',
         ),
-        onTap: ok == false ? openTtsSettings : () => speak(store.course.greetings.first.$1),
+        onTap: ok == false ? openTtsSettings : () => speakWithPhone(store.course.greetings.first.$1),
         onLongPress: openTtsSettings,
         trailing: IconButton(
           tooltip: 'Réglages de synthèse vocale',

@@ -4,20 +4,53 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
+import 'packs.dart';
 import 'store.dart';
 
-// The phone's text-to-speech, and the app's Android channel (MainActivity.kt, Reminder.kt).
+// The phone's text-to-speech, the voice packs' clips, and the app's Android channel (MainActivity.kt, Reminder.kt).
 
 final tts = FlutterTts();
 
-/// Speaks with the phone's voice for the course language.
+int _turn = 0; // changed by every speak and stop, so a call overtaken while starting stays silent
+
+/// Speaks with a voice pack if one has this exact text, else with the phone's voice.
 Future<void> speak(String text, {bool slow = false}) async {
+  final ogg = packs.clip('${store.course.id}:$text');
+  if (ogg == null) return speakWithPhone(text, slow: slow);
+  stopSpeech();
+  final turn = _turn;
+  try {
+    final speed = _rate(slow) / Store.normalRate;
+    if (await android.invokeMethod<bool>('playClip', {'ogg': ogg, 'speed': speed}) == true) return;
+  } on PlatformException catch (e) {
+    debugPrint('$e');
+  }
+  if (turn == _turn) await speakWithPhone(text, slow: slow);
+}
+
+double _rate(bool slow) => slow ? store.speechRate * 0.55 : store.speechRate;
+
+/// Stops the phone's voice and the clip being played.
+Future<void> stopSpeech() async {
+  _turn++;
+  try {
+    await Future.wait([tts.stop(), android.invokeMethod('stopClip')]);
+  } catch (e) {
+    debugPrint('$e');
+  }
+}
+
+/// Speaks with the phone's voice for the course language.
+Future<void> speakWithPhone(String text, {bool slow = false}) async {
+  stopSpeech();
+  final turn = _turn;
   try {
     // Set per call: flutter_tts resets the language to the system default when its engine
     // finishes initializing, so a setLanguage at startup ends up French.
     await tts.setLanguage(store.course.tts);
     if (store.voice case final v?) await tts.setVoice(v);
-    await tts.setSpeechRate(slow ? store.speechRate * 0.55 : store.speechRate);
+    await tts.setSpeechRate(_rate(slow));
+    if (turn != _turn) return;
     if (await tts.speak(text) != 1) throw Exception();
   } catch (_) {
     messenger.currentState

@@ -39,6 +39,7 @@ dependencies:
   dynamic_color: ^1.8.1
   flutter_tts: ^4.2.5
   sqlite3: ^3.7.0
+  crypto: ^3.0.7
 
 dev_dependencies:
   flutter_test:

@@ -176,7 +176,7 @@ class _QuizSessionState extends State<QuizSession> {
             store.quizAnswer(q.word, ok);
           },
           onDone: (_) {
-            tts.stop();
+            stopSpeech();
             setState(() => i++);
           },
         ),

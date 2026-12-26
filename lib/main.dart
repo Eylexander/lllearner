@@ -7,6 +7,7 @@ import 'coach.dart';
 import 'home.dart';
 import 'lexicon.dart';
 import 'onboarding.dart';
+import 'packs.dart';
 import 'quiz.dart';
 import 'review.dart';
 import 'settings.dart';
@@ -18,6 +19,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await store.load();
   syncReminder();
+  packs.load().catchError((e) => debugPrint('$e'));
   runApp(const App());
 }
 
@@ -64,10 +66,10 @@ class App extends StatelessWidget {
 /// Leaving a page or a sheet (back, close, next lesson) cuts off the word or sentence being read.
 class _StopSpeech extends NavigatorObserver {
   @override
-  void didPop(Route route, Route? previousRoute) => tts.stop();
+  void didPop(Route route, Route? previousRoute) => stopSpeech();
 
   @override
-  void didReplace({Route? newRoute, Route? oldRoute}) => tts.stop();
+  void didReplace({Route? newRoute, Route? oldRoute}) => stopSpeech();
 }
 
 final _stopSpeech = _StopSpeech();
